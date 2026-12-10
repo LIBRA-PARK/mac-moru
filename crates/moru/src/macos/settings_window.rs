@@ -1,6 +1,6 @@
 use super::settings::{LanguageChoice, Settings, Theme, MAX_FONT_SIZE, MIN_FONT_SIZE};
 use super::strings::strings;
-use super::Delegate;
+use super::{ssh_store, terminal, Delegate};
 use objc2::rc::Retained;
 use objc2::{sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
@@ -26,6 +26,9 @@ pub(super) struct SettingsWindow {
     font_label: Retained<NSTextField>,
     remote_images: Retained<NSButton>,
     restart_note: Retained<NSGridRow>,
+    terminal: Retained<NSPopUpButton>,
+    /// `terminal` 팝업의 항목별 번들 식별자. 첫 항목(빈 값)은 시스템 기본값입니다.
+    terminal_ids: Vec<&'static str>,
 }
 
 impl SettingsWindow {
@@ -54,6 +57,17 @@ impl SettingsWindow {
             &[s.mode_text, s.mode_preview],
             usize::from(settings.markdown_preview),
         );
+
+        let (mut terminal_ids, mut titles) = (vec![""], vec![s.terminal_default]);
+        for (id, name) in terminal::installed() {
+            terminal_ids.push(id);
+            titles.push(name);
+        }
+        let saved = ssh_store::terminal();
+        let selected = terminal_ids.iter().position(|id| *id == saved);
+        let terminal_popup = popup(&titles, selected.unwrap_or(0));
+        // Delegate implements changeTerminal: with the single sender argument.
+        unsafe { terminal_popup.setAction(Some(sel!(changeTerminal:))) };
 
         let font_size = NSStepper::new(mtm);
         font_size.setMinValue(MIN_FONT_SIZE);
@@ -112,11 +126,14 @@ impl SettingsWindow {
             ],
         );
 
+        let ssh = form(mtm, &[[&label(s.terminal), &terminal_popup]]);
+
         let tabs = NSTabViewController::new(mtm);
         tabs.setTabStyle(NSTabViewControllerTabStyle::Toolbar);
         tabs.addTabViewItem(&tab(mtm, &general, s.general, "gearshape"));
         tabs.addTabViewItem(&tab(mtm, &text, s.mode_text, "textformat.size"));
         tabs.addTabViewItem(&tab(mtm, &markdown, s.markdown, "doc.richtext"));
+        tabs.addTabViewItem(&tab(mtm, &ssh, "SSH", "terminal"));
 
         // Retained by this struct and reused after close.
         let window = NSWindow::windowWithContentViewController(&tabs);
@@ -134,6 +151,8 @@ impl SettingsWindow {
             font_label,
             remote_images,
             restart_note,
+            terminal: terminal_popup,
+            terminal_ids,
         }
     }
 
@@ -160,6 +179,15 @@ impl SettingsWindow {
             text_font_size: size,
             allow_remote_images: self.remote_images.state() == NSControlStateValueOn,
         }
+    }
+
+    /// 선택한 터미널의 번들 식별자.
+    pub fn terminal(&self) -> &'static str {
+        usize::try_from(self.terminal.indexOfSelectedItem())
+            .ok()
+            .and_then(|index| self.terminal_ids.get(index))
+            .copied()
+            .unwrap_or("")
     }
 
     pub fn set_restart_note_visible(&self, visible: bool) {
