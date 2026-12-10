@@ -375,12 +375,15 @@ impl ReaderWindow {
         }
 
         let s = strings();
-        let kind = match (file.byte_len(), mode, file.encoding) {
-            (0, _, _) => s.empty_file.to_owned(),
+        // Quick Look is showing the file as a document, so name its kind rather than "binary".
+        let quick_look_kind = show_quick_look.then(|| file.kind_name()).flatten();
+        let kind = match (file.byte_len(), mode, file.encoding, quick_look_kind) {
+            (0, _, _, _) => s.empty_file.to_owned(),
             _ if source.is_some() => s.markdown.to_owned(),
-            (_, Mode::Text, Some(encoding)) => encoding.label().to_owned(),
-            (_, Mode::Hex, _) if requested == Mode::Text => s.hex_page.to_owned(),
-            (_, _, Some(encoding)) => encoding.label().to_owned(),
+            (_, _, _, Some(name)) => name,
+            (_, Mode::Text, Some(encoding), _) => encoding.label().to_owned(),
+            (_, Mode::Hex, _, _) if requested == Mode::Text => s.hex_page.to_owned(),
+            (_, _, Some(encoding), _) => encoding.label().to_owned(),
             _ => s.binary.to_owned(),
         };
         self.status.setStringValue(&NSString::from_str(&kind));

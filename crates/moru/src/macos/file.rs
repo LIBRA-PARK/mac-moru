@@ -49,17 +49,22 @@ impl OpenFile {
         if markdown_preview && self.markdown.is_some() {
             return Mode::Preview;
         }
-        let file_type = self
-            .url
-            .pathExtension()
-            .and_then(|ext| UTType::typeWithFilenameExtension(&ext));
-        if self.byte_len() > 0 && file_type.as_deref().is_some_and(prefers_preview) {
+        if self.byte_len() > 0 && self.file_type().as_deref().is_some_and(prefers_preview) {
             Mode::Preview
         } else if self.encoding.is_some() {
             Mode::Text
         } else {
             Mode::Hex
         }
+    }
+
+    /// Finder's name for the file's kind, such as "PDF document", in the system language.
+    pub fn kind_name(&self) -> Option<String> {
+        Some(self.file_type()?.localizedDescription()?.to_string())
+    }
+
+    fn file_type(&self) -> Option<Retained<UTType>> {
+        UTType::typeWithFilenameExtension(&*self.url.pathExtension()?)
     }
 
     pub fn byte_len(&self) -> u64 {
