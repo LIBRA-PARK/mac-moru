@@ -1,5 +1,6 @@
 use super::file::{Mode, OpenFile};
 use super::markdown;
+use super::settings::Settings;
 use super::strings::strings;
 use super::Delegate;
 use moru_reader::format_hex;
@@ -16,7 +17,7 @@ use objc2_foundation::{
 };
 use objc2_quick_look_ui::{QLPreviewView, QLPreviewViewStyle};
 use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebpagePreferences};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 const HEADER_HEIGHT: f64 = 54.0;
 const FOOTER_HEIGHT: f64 = 42.0;
@@ -32,6 +33,7 @@ pub(super) struct ReaderWindow {
     markdown_view: Retained<WKWebView>,
     /// Base URL and markdown file URL last loaded into `markdown_view`, for its navigation policy.
     markdown_document: RefCell<(String, String)>,
+    settings: Cell<Settings>,
     status: Retained<NSTextField>,
     pager: Retained<NSStackView>,
     pub page_input: Retained<NSTextField>,
@@ -153,6 +155,7 @@ impl ReaderWindow {
             preview,
             markdown_view,
             markdown_document: RefCell::default(),
+            settings: Cell::default(),
             status,
             pager,
             page_input,
@@ -175,7 +178,10 @@ impl ReaderWindow {
         self.window.setTitle(name);
         self.welcome.setHidden(true);
         self.reader.setHidden(false);
-        self.display(file, file.initial_mode());
+        self.display(
+            file,
+            file.initial_mode(self.settings.get().markdown_preview),
+        );
     }
 
     pub fn display(&self, file: &OpenFile, requested: Mode) {
@@ -208,7 +214,9 @@ impl ReaderWindow {
             view.setHidden(!show_quick_look);
         }
         if source.is_some() || !self.markdown_view.isHidden() {
-            let html = source.map(markdown::render_html).unwrap_or_default();
+            let html = source
+                .map(|s| markdown::render_html(s, self.settings.get().allow_remote_images))
+                .unwrap_or_default();
             // Relative links and images resolve against the markdown file's folder.
             let base = source.and(file.url.URLByDeletingLastPathComponent());
             let text = |url: Option<Retained<NSString>>| url.map(|u| u.to_string());
@@ -226,7 +234,10 @@ impl ReaderWindow {
         self.scroll.setHidden(show_preview);
         if !show_preview {
             let (content, font) = if mode == Mode::Text {
-                (decoded.unwrap_or_default(), NSFont::systemFontOfSize(15.0))
+                (
+                    decoded.unwrap_or_default(),
+                    NSFont::systemFontOfSize(self.settings.get().text_font_size),
+                )
             } else {
                 (
                     format_hex(file.page.bytes(), file.page.offset()),
@@ -262,6 +273,10 @@ impl ReaderWindow {
 
     pub fn markdown_document(&self) -> (String, String) {
         self.markdown_document.borrow().clone()
+    }
+
+    pub fn set_settings(&self, settings: Settings) {
+        self.settings.set(settings);
     }
 
     pub fn set_page_number(&self, number: u64) {

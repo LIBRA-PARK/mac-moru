@@ -45,7 +45,10 @@ impl OpenFile {
         })
     }
 
-    pub fn initial_mode(&self) -> Mode {
+    pub fn initial_mode(&self, markdown_preview: bool) -> Mode {
+        if markdown_preview && self.markdown.is_some() {
+            return Mode::Preview;
+        }
         let file_type = self
             .url
             .pathExtension()

@@ -14,10 +14,10 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSColor", "NSControl", "NSFont", "NSFontDescriptor", "NSGraphics", "NSImage", "NSImageView",
     "NSLayoutAnchor", "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSOpenPanel",
     "NSPanel", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScrollView", "NSSegmentedControl",
-    "NSStackView", "NSUserInterfaceLayout", "objc2-core-foundation", "NSText", "NSTextContainer", "NSTextField", "NSTextView", "NSView", "NSWindow", "NSWorkspace"
+    "NSStackView", "NSUserInterfaceLayout", "objc2-core-foundation", "NSText", "NSTextContainer", "NSTextField", "NSTextView", "NSView", "NSAppearance", "NSWindow", "NSWorkspace"
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
-    "std", "NSArray", "NSGeometry", "NSNotification", "NSObject", "NSString", "NSURL", "NSURLRequest"
+    "std", "NSArray", "NSGeometry", "NSNotification", "NSObject", "NSBundle", "NSLocale", "NSString", "NSURL", "NSURLRequest", "NSUserDefaults"
 ] }
 objc2-quick-look-ui = { version = "0.3.2", default-features = false, features = ["std", "QLPreviewItem", "QLPreviewView", "objc2-app-kit"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-app-kit", "objc2-core-foundation", "block2", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences"] }

@@ -16,14 +16,15 @@ pub(super) fn read_source(path: &Path) -> Option<String> {
     })
 }
 
-pub(super) fn render_html(source: &str) -> String {
+pub(super) fn render_html(source: &str, allow_remote_images: bool) -> String {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
     let mut body = String::new();
     html::push_html(&mut body, Parser::new_ext(source, options));
+    let remote = if allow_remote_images { " https:" } else { "" };
     format!(
         "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">\
-         <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' file: data: https:; style-src 'unsafe-inline'; form-action 'none'\">\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' file: data:{remote}; style-src 'unsafe-inline'; form-action 'none'\">\
          <style>{STYLE}</style></head><body>\n{body}</body></html>\n"
     )
 }
@@ -154,8 +155,10 @@ mod tests {
 
     #[test]
     fn renders_gfm_blocks() {
-        let html =
-            render_html("# 제목\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- [x] 끝\n\n~~취소~~\n");
+        let html = render_html(
+            "# 제목\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- [x] 끝\n\n~~취소~~\n",
+            true,
+        );
         assert!(html.starts_with("<!DOCTYPE html>"));
         assert!(html.contains("<h1>제목</h1>"));
         assert!(html.contains("<table>"));
@@ -164,8 +167,14 @@ mod tests {
     }
 
     #[test]
+    fn remote_images_can_be_turned_off() {
+        assert!(render_html("x", true).contains("img-src 'self' file: data: https:;"));
+        assert!(render_html("x", false).contains("img-src 'self' file: data:;"));
+    }
+
+    #[test]
     fn csp_allows_only_inline_styles_and_local_or_https_images() {
-        let html = render_html("x");
+        let html = render_html("x", true);
         assert!(html.contains(
             "default-src 'none'; img-src 'self' file: data: https:; style-src 'unsafe-inline'"
         ));

@@ -1,6 +1,7 @@
 mod file;
 mod markdown;
 mod menu;
+mod settings;
 mod strings;
 mod window;
 
@@ -153,7 +154,11 @@ impl Delegate {
     }
 
     fn ui(&self) -> &ReaderWindow {
-        self.ivars().window.get_or_init(|| ReaderWindow::new(self))
+        self.ivars().window.get_or_init(|| {
+            let window = ReaderWindow::new(self);
+            window.set_settings(settings::load());
+            window
+        })
     }
 
     fn open(&self, url: Retained<NSURL>) -> bool {
@@ -210,6 +215,12 @@ pub(super) fn run() {
     autoreleasepool(|_| {
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        let stored = settings::load();
+        strings::set_language(settings::resolve_language(
+            stored.language,
+            settings::current_localization().as_deref(),
+        ));
+        settings::apply_theme(&app, stored.theme);
         let delegate = Delegate::new(mtm);
         app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         menu::install(&app, &delegate);
