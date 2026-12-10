@@ -23,7 +23,7 @@ pub(super) fn render_html(source: &str) -> String {
     html::push_html(&mut body, Parser::new_ext(source, options));
     format!(
         "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">\
-         <meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; frame-src 'none'; form-action 'none'\">\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' file: data: https:; style-src 'unsafe-inline'; form-action 'none'\">\
          <style>{STYLE}</style></head><body>\n{body}</body></html>\n"
     )
 }
@@ -164,8 +164,11 @@ mod tests {
     }
 
     #[test]
-    fn blocks_scripts_with_csp() {
-        assert!(render_html("<script>x()</script>").contains("script-src 'none'"));
+    fn csp_allows_only_inline_styles_and_local_or_https_images() {
+        let html = render_html("x");
+        assert!(html.contains(
+            "default-src 'none'; img-src 'self' file: data: https:; style-src 'unsafe-inline'"
+        ));
     }
 
     #[test]
