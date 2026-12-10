@@ -19,10 +19,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "moruoo"
+name = "moru"
 version = "0.1.0"
 dependencies = [
- "moruoo-reader",
+ "moru-reader",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -31,7 +31,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "moruoo-reader"
+name = "moru-reader"
 version = "0.1.0"
 
 [[package]]

@@ -16,13 +16,13 @@ pub(super) fn install(app: &NSApplication, delegate: &Delegate) {
         menu
     };
 
-    let application = submenu(ns_string!("Moruoo"));
+    let application = submenu(ns_string!("Moru"));
     let file = submenu(ns_string!("파일"));
     let edit = submenu(ns_string!("편집"));
     // Each selector is a single-sender AppKit action. Standard commands use the responder chain.
     unsafe {
         application.addItemWithTitle_action_keyEquivalent(
-            ns_string!("Moruoo 종료"),
+            ns_string!("Moru 종료"),
             Some(sel!(terminate:)),
             ns_string!("q"),
         );

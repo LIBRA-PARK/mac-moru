@@ -1,6 +1,6 @@
 use super::file::{Mode, OpenFile};
 use super::Delegate;
-use moruoo_reader::format_hex;
+use moru_reader::format_hex;
 use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{sel, MainThreadOnly};
@@ -51,7 +51,7 @@ impl ReaderWindow {
             window.setReleasedWhenClosed(false);
             window
         };
-        window.setTitle(ns_string!("Moruoo"));
+        window.setTitle(ns_string!("Moru"));
         window.setContentMinSize(NSSize::new(660.0, 320.0));
         window.center();
 

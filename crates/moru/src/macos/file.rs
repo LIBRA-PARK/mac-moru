@@ -1,4 +1,4 @@
-use moruoo_reader::{Document, Encoding, Page, PAGE_BYTES};
+use moru_reader::{Document, Encoding, Page, PAGE_BYTES};
 use objc2::rc::Retained;
 use objc2_foundation::NSURL;
 use objc2_uniform_type_identifiers::{

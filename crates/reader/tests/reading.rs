@@ -1,4 +1,4 @@
-use moruoo_reader::{format_hex, Document, Encoding, PAGE_BYTES};
+use moru_reader::{format_hex, Document, Encoding, PAGE_BYTES};
 use std::fs::{self, File};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -10,7 +10,7 @@ impl Sample {
     fn new(bytes: &[u8]) -> Self {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let name = format!(
-            "moruoo-{}-{}",
+            "moru-{}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         );
