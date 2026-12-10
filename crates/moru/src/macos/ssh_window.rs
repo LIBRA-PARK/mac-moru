@@ -1,4 +1,5 @@
 //! ⇧⌘K로 여는 SSH 접속 목록 창. 추가와 편집은 이 창에 붙는 시트에서 합니다.
+use super::files_window::FilesWindow;
 use super::ssh::{self, Host, SecretChange};
 use super::ssh_card;
 use super::ssh_editor::{symbol_button, Editor};
@@ -40,6 +41,7 @@ pub(super) struct State {
     rows: RefCell<Vec<Host>>,
     /// 펼친 카드의 항목 식별자. 한 번에 하나만 펼칩니다.
     expanded: RefCell<Option<String>>,
+    files: OnceCell<Retained<FilesWindow>>,
     /// 열려 있는 편집 시트.
     editor: RefCell<Option<Editor>>,
 }
@@ -120,6 +122,13 @@ define_class!(
             }
         }
 
+        #[unsafe(method(filesCard:))]
+        fn files_card(&self, sender: &NSView) {
+            if self.select_card(sender) {
+                self.browse_selected();
+            }
+        }
+
         #[unsafe(method(editCard:))]
         fn edit_card(&self, sender: &NSView) {
             if self.select_card(sender) {
@@ -132,6 +141,11 @@ define_class!(
             if self.select_card(sender) {
                 self.delete_selected();
             }
+        }
+
+        #[unsafe(method(browseHost:))]
+        fn browse(&self, _: Option<&AnyObject>) {
+            self.browse_selected();
         }
 
         #[unsafe(method(addHost:))]
@@ -263,6 +277,20 @@ impl SshWindow {
         }
     }
 
+    fn files(&self) -> &FilesWindow {
+        self.ivars()
+            .files
+            .get_or_init(|| FilesWindow::new(self.mtm()))
+    }
+
+    /// 터미널을 열지 않고 파일 목록만 봅니다.
+    fn browse_selected(&self) {
+        if let Some(host) = self.selected() {
+            self.views().window.orderOut(None);
+            self.files().browse(host);
+        }
+    }
+
     fn edit_selected(&self) {
         if let Some(host) = self.selected() {
             self.open_editor(Some(host));
@@ -377,8 +405,9 @@ impl SshWindow {
             "\r",
             NSEventModifierFlags::empty(),
         );
+        let browse = shortcut(s.ssh_files, sel!(browseHost:), "\r", command);
         let buttons = NSStackView::stackViewWithViews(
-            &NSArray::<NSView>::from_slice(&[&edit, &delete, &connect]),
+            &NSArray::<NSView>::from_slice(&[&edit, &delete, &browse, &connect]),
             mtm,
         );
         buttons.setSpacing(0.0);
@@ -568,6 +597,8 @@ impl SshWindow {
                 }
                 ssh_store::save(&hosts);
                 self.views().window.orderOut(None);
+                // 접속에 성공하고 SFTP를 지원하면 파일 목록을 엽니다.
+                self.files().watch(host);
             }
             Err(error) => self.alert(s.ssh_cannot_launch, &error.to_string()),
         }

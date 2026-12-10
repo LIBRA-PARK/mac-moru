@@ -19,7 +19,7 @@ const AVATAR: f64 = 36.0;
 /// 상세 정보가 이름과 같은 선에서 시작하도록 맞춘 왼쪽 여백.
 const TEXT_INSET: f64 = 62.0;
 
-/// `target`은 toggleCard:, connectCard:, editCard:, deleteCard:를 구현합니다.
+/// `target`은 toggleCard:, connectCard:, filesCard:, editCard:, deleteCard:를 구현합니다.
 pub(super) fn make(
     target: &SshWindow,
     mtm: MainThreadMarker,
@@ -172,9 +172,20 @@ pub(super) fn make(
     };
     connect.setBezelColor(Some(&NSColor::controlAccentColor()));
     connect.setControlSize(NSControlSize::Large);
+    // SshWindow는 filesCard:를 구현합니다.
+    let files = unsafe {
+        NSButton::buttonWithTitle_target_action(
+            &NSString::from_str(s.ssh_files),
+            Some(target),
+            Some(sel!(filesCard:)),
+            mtm,
+        )
+    };
+    files.setToolTip(Some(&NSString::from_str(s.ssh_files_hint)));
+    files.setControlSize(NSControlSize::Large);
     let edit = borderless(target, mtm, "pencil", s.ssh_edit, sel!(editCard:));
     let delete = borderless(target, mtm, "trash", s.ssh_delete_hint, sel!(deleteCard:));
-    for view in [&chips as &NSView, &connect, &edit, &delete] {
+    for view in [&chips as &NSView, &connect, &files, &edit, &delete] {
         add(&card, view);
     }
     for constraint in [
@@ -190,6 +201,12 @@ pub(super) fn make(
         connect
             .bottomAnchor()
             .constraintEqualToAnchor_constant(&card.bottomAnchor(), -14.0),
+        files
+            .leadingAnchor()
+            .constraintEqualToAnchor_constant(&connect.trailingAnchor(), 8.0),
+        files
+            .centerYAnchor()
+            .constraintEqualToAnchor(&connect.centerYAnchor()),
         delete
             .trailingAnchor()
             .constraintEqualToAnchor_constant(&card.trailingAnchor(), -10.0),

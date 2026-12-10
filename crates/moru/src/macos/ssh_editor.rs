@@ -4,7 +4,7 @@ use super::ssh_card;
 use super::ssh_window::{now, SshWindow};
 use super::strings::strings;
 use objc2::rc::Retained;
-use objc2::runtime::Sel;
+use objc2::runtime::{AnyObject, Sel};
 use objc2::{sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControlSize, NSControlStateValueOn,
@@ -417,7 +417,7 @@ fn card(mtm: MainThreadMarker, views: &[&NSView]) -> Retained<NSView> {
 
 /// SF Symbol 아이콘 버튼. 설명은 도움말과 접근성 이름으로 씁니다.
 pub(super) fn symbol_button(
-    target: &SshWindow,
+    target: &AnyObject,
     mtm: MainThreadMarker,
     symbol: &str,
     hint: &str,
@@ -429,7 +429,7 @@ pub(super) fn symbol_button(
         Some(&hint),
     )
     .expect("macOS 11의 기본 SF Symbol");
-    // 모든 호출부는 SshWindow가 구현한 인자 하나짜리 동작을 넘깁니다.
+    // 모든 호출부는 target이 구현한 인자 하나짜리 동작을 넘깁니다.
     let button =
         unsafe { NSButton::buttonWithImage_target_action(&image, Some(target), Some(action), mtm) };
     button.setToolTip(Some(&hint));
