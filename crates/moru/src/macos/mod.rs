@@ -5,6 +5,7 @@ mod markdown;
 mod menu;
 mod pty;
 mod search;
+mod search_panel;
 mod settings;
 mod settings_window;
 mod sftp;
@@ -22,6 +23,7 @@ mod window;
 use self::file::{Mode, OpenFile};
 use self::files_sidebar::FilesSidebar;
 use self::markdown::Navigation;
+use self::search_panel::SearchPanel;
 use self::settings_window::SettingsWindow;
 use self::ssh_window::SshWindow;
 use self::strings::{error_text, strings};
@@ -49,6 +51,7 @@ use std::process::ExitCode;
 struct State {
     window: OnceCell<ReaderWindow>,
     settings_window: OnceCell<SettingsWindow>,
+    search_panel: OnceCell<Retained<SearchPanel>>,
     file: RefCell<Option<OpenFile>>,
     ssh_window: OnceCell<Retained<SshWindow>>,
     terminal: OnceCell<Retained<TerminalPane>>,
@@ -195,6 +198,14 @@ define_class!(
                     self.open(url);
                 }
             }
+        }
+
+        #[unsafe(method(findFile:))]
+        fn find_file(&self, _: Option<&AnyObject>) {
+            self.ivars()
+                .search_panel
+                .get_or_init(|| SearchPanel::new(self))
+                .show();
         }
 
         #[unsafe(method(showConnections:))]

@@ -41,6 +41,12 @@ pub(super) fn install(app: &NSApplication, delegate: &Delegate) {
             ns_string!("o"),
         );
         open.setTarget(Some(delegate));
+        let find = file.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.find_file),
+            Some(sel!(findFile:)),
+            ns_string!("k"),
+        );
+        find.setTarget(Some(delegate));
         // 대문자 키는 Shift를 포함합니다(⇧⌘K).
         let ssh = file.addItemWithTitle_action_keyEquivalent(
             &NSString::from_str(s.ssh_menu),
