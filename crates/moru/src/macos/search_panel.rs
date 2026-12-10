@@ -2,6 +2,7 @@
 use super::search::{self, Hit, Input};
 use super::strings::strings;
 use super::Delegate;
+use dispatch2::{run_on_main, MainThreadBound};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
@@ -56,6 +57,8 @@ pub(super) struct SearchState {
     /// 진행 중인 Spotlight 검색과 그 검색어(접은 형태).
     query: RefCell<Option<(Retained<NSMetadataQuery>, String)>>,
     gathering: Cell<bool>,
+    /// 이번 실행에서 보호 폴더 접근 권한을 이미 요청했는지.
+    asked_access: Cell<bool>,
 }
 
 define_class!(
@@ -181,6 +184,7 @@ impl SearchPanel {
             hits: RefCell::default(),
             query: RefCell::default(),
             gathering: Cell::new(false),
+            asked_access: Cell::new(false),
         };
         // NSObject's designated initializer takes no arguments.
         let this: Retained<Self> =
@@ -350,7 +354,29 @@ impl SearchPanel {
         self.ivars().views.get().expect("패널은 생성할 때 만듭니다")
     }
 
+    /// 실행 후 처음 열 때는 보호 폴더 접근 권한부터 요청하고, 답을 받은 뒤 패널을 띄웁니다.
+    /// macOS 확인 창이 뜨면 패널이 포커스를 잃고 닫히기 때문입니다.
     pub fn show(&self) {
+        if self.ivars().asked_access.replace(true) {
+            self.present();
+            return;
+        }
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            self.present();
+            return;
+        };
+        let panel = MainThreadBound::new(Weak::from(self), self.mtm());
+        std::thread::spawn(move || {
+            request_folder_access(&home);
+            run_on_main(move |mtm| {
+                if let Some(panel) = panel.get(mtm).load() {
+                    panel.present();
+                }
+            });
+        });
+    }
+
+    fn present(&self) {
         let views = self.views();
         if !views.panel.isVisible() {
             // Spotlight처럼 화면 위쪽 가운데에 띄웁니다. 결과가 늘어나도 위쪽 가장자리는 그대로입니다.
@@ -559,6 +585,26 @@ impl SearchPanel {
             editor.setSelectedRange(NSRange::new(editor.string().length(), 0));
         }
         self.search();
+    }
+}
+
+/// macOS가 보호하는 폴더. 앱이 권한을 받기 전에는 Spotlight가 이 안의 결과를 알리지 않고 뺍니다.
+fn protected_folders(home: &Path) -> [PathBuf; 4] {
+    [
+        home.join("Desktop"),
+        home.join("Documents"),
+        home.join("Downloads"),
+        home.join("Library/Mobile Documents/com~apple~CloudDocs"),
+    ]
+}
+
+/// 폴더 안을 한 번 읽어, 아직 정하지 않은 폴더마다 macOS가 허용 여부를 묻게 합니다.
+/// 사용자가 답할 때까지 막히므로 메인 스레드가 아닌 곳에서 부릅니다. 이미 정한 폴더는 바로 지나갑니다.
+fn request_folder_access(home: &Path) {
+    for folder in protected_folders(home) {
+        if let Ok(mut entries) = std::fs::read_dir(&folder) {
+            let _ = entries.next();
+        }
     }
 }
 
