@@ -1,10 +1,10 @@
 //! ⇧⌘K로 여는 SSH 접속 목록 창. 추가와 편집은 이 창에 붙는 시트에서 합니다.
-use super::files_window::FilesWindow;
+use super::files_sidebar::FilesSidebar;
 use super::ssh::{self, Host, SecretChange};
 use super::ssh_card;
 use super::ssh_editor::{symbol_button, Editor};
 use super::strings::strings;
-use super::{ssh_store, terminal};
+use super::{sftp, ssh_store, terminal};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
@@ -41,7 +41,7 @@ pub(super) struct State {
     rows: RefCell<Vec<Host>>,
     /// 펼친 카드의 항목 식별자. 한 번에 하나만 펼칩니다.
     expanded: RefCell<Option<String>>,
-    files: OnceCell<Retained<FilesWindow>>,
+    files: OnceCell<Retained<FilesSidebar>>,
     /// 열려 있는 편집 시트.
     editor: RefCell<Option<Editor>>,
 }
@@ -199,12 +199,13 @@ define_class!(
 );
 
 impl SshWindow {
-    pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
+    pub fn new(mtm: MainThreadMarker, files: Retained<FilesSidebar>) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(State::default());
         // NSObject의 지정 초기화 메서드는 인자가 없습니다.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         let views = this.build();
         let _ = this.ivars().views.set(views);
+        let _ = this.ivars().files.set(files);
         this
     }
 
@@ -277,10 +278,14 @@ impl SshWindow {
         }
     }
 
-    fn files(&self) -> &FilesWindow {
-        self.ivars()
-            .files
-            .get_or_init(|| FilesWindow::new(self.mtm()))
+    fn files(&self) -> &FilesSidebar {
+        self.ivars().files.get().expect("new에서 넣습니다")
+    }
+
+    /// 바뀌거나 지운 접속 정보의 연결은 다시 쓰지 않습니다.
+    fn release(&self, host: &Host) {
+        sftp::release(host);
+        self.files().forget(&host.id);
     }
 
     /// 터미널을 열지 않고 파일 목록만 봅니다.
@@ -310,6 +315,7 @@ impl SshWindow {
             self.alert(s.ssh_keychain_error, &message);
             return;
         }
+        self.release(&host);
         let mut hosts = ssh_store::load();
         hosts.retain(|h| h.id != host.id);
         ssh_store::save(&hosts);
@@ -627,13 +633,13 @@ impl SshWindow {
 
     /// 저장에 실패하면 시트를 연 채 이유를 보여 줍니다.
     fn save_editor(&self) {
-        let saved = {
+        let (saved, previous) = {
             let editor = self.ivars().editor.borrow();
             let Some(editor) = editor.as_ref() else {
                 return;
             };
             match store(editor) {
-                Ok(id) => id,
+                Ok(id) => (id, editor.existing.clone()),
                 Err(message) => {
                     editor.show_error(&message);
                     return;
@@ -641,6 +647,9 @@ impl SshWindow {
             }
         };
         self.close_editor();
+        if let Some(previous) = previous {
+            self.release(&previous);
+        }
         self.views().search.setStringValue(ns_string!(""));
         self.reload(Some(&saved));
     }

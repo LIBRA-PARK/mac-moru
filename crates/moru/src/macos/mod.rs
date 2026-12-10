@@ -1,6 +1,6 @@
 mod askpass;
 mod file;
-mod files_window;
+mod files_sidebar;
 mod markdown;
 mod menu;
 mod settings;
@@ -16,6 +16,7 @@ mod terminal;
 mod window;
 
 use self::file::{Mode, OpenFile};
+use self::files_sidebar::FilesSidebar;
 use self::markdown::Navigation;
 use self::settings_window::SettingsWindow;
 use self::ssh_window::SshWindow;
@@ -27,10 +28,10 @@ use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
 use objc2_app_kit::NSWorkspace;
 use objc2_app_kit::{
     NSAlert, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
-    NSModalResponseOK, NSOpenPanel,
+    NSModalResponseOK, NSOpenPanel, NSSplitView, NSSplitViewDelegate,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSString, NSURL,
+    MainThreadMarker, NSInteger, NSNotification, NSObject, NSObjectProtocol, NSString, NSURL,
 };
 use objc2_web_kit::{
     WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType, WKWebView,
@@ -75,9 +76,23 @@ define_class!(
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
         fn quit_after_close(&self, _: &NSApplication) -> bool { true }
 
-        // 열어 보려고 내려받은 원격 파일을 남기지 않습니다.
+        // 유지하던 연결을 정리하고, 열어 보려고 내려받은 원격 파일을 남기지 않습니다.
+        // 열려 있는 터미널 세션은 끊지 않습니다.
         #[unsafe(method(applicationWillTerminate:))]
-        fn will_terminate(&self, _: &NSNotification) { sftp::clear_cache(); }
+        fn will_terminate(&self, _: &NSNotification) {
+            for host in ssh_store::load() {
+                sftp::release(&host);
+            }
+            sftp::clear_cache();
+        }
+    }
+
+    unsafe impl NSSplitViewDelegate for Delegate {
+        // 숨긴 사이드바의 구분선이 창 왼쪽 끝에 선으로 남지 않게 합니다.
+        #[unsafe(method(splitView:shouldHideDividerAtIndex:))]
+        fn hides_divider(&self, split: &NSSplitView, _: NSInteger) -> bool {
+            split.arrangedSubviews().firstObject().is_some_and(|view| view.isHidden())
+        }
     }
 
     unsafe impl WKNavigationDelegate for Delegate {
@@ -145,7 +160,16 @@ define_class!(
         fn show_connections(&self, _: Option<&AnyObject>) {
             self.ivars()
                 .ssh_window
-                .get_or_init(|| SshWindow::new(self.mtm()))
+                .get_or_init(|| {
+                    let ui = self.ui();
+                    let sidebar = FilesSidebar::new(
+                        self.mtm(),
+                        ui.window.clone(),
+                        ui.sidebar.clone(),
+                        ui.status_bar.clone(),
+                    );
+                    SshWindow::new(self.mtm(), sidebar)
+                })
                 .show();
         }
 

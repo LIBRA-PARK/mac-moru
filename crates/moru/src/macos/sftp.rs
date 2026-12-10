@@ -163,6 +163,19 @@ fn error_message(stderr: &[u8]) -> String {
     String::from_utf8_lossy(&bytes).trim().to_owned()
 }
 
+/// 저장한 비밀번호가 있으면 askpass로 전달합니다.
+fn use_saved_secret(command: &mut Command, host: &Host) -> io::Result<()> {
+    if host.has_secret {
+        command
+            .env("SSH_ASKPASS", std::env::current_exe()?)
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .env(ssh::ASKPASS_ID, &host.id)
+            // 화면이 없으므로 저장한 값 말고는 답하지 않습니다.
+            .env(ssh::ASKPASS_BATCH, "1");
+    }
+    Ok(())
+}
+
 /// 명령을 차례로 실행합니다. 하나라도 실패하면 sftp가 멈추고 오류 메시지를 돌려줍니다.
 fn run(host: &Host, commands: &[String]) -> io::Result<String> {
     let home = std::env::var("HOME").unwrap_or_default();
@@ -174,14 +187,7 @@ fn run(host: &Host, commands: &[String]) -> io::Result<String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if host.has_secret {
-        command
-            .env("SSH_ASKPASS", std::env::current_exe()?)
-            .env("SSH_ASKPASS_REQUIRE", "force")
-            .env(ssh::ASKPASS_ID, &host.id)
-            // 화면이 없으므로 저장한 값 말고는 답하지 않습니다.
-            .env(ssh::ASKPASS_BATCH, "1");
-    }
+    use_saved_secret(&mut command, host)?;
     let mut child = command.spawn()?;
     child
         .stdin
@@ -247,11 +253,11 @@ pub(super) fn apply(host: &Host, changes: &[Change]) -> io::Result<()> {
     run(host, &commands).map(drop)
 }
 
-/// 터미널의 접속이 인증을 마치고 연결을 공유할 수 있는 상태인지.
-pub(super) fn is_connected(host: &Host) -> bool {
+/// 공유 연결에 `-O` 제어 명령을 보냅니다.
+fn control(host: &Host, action: &str) -> bool {
     let home = std::env::var("HOME").unwrap_or_default();
     Command::new("/usr/bin/ssh")
-        .args(["-O", "check", "-o"])
+        .args(["-O", action, "-o"])
         .arg(format!("ControlPath={}", ssh::control_path(&home)))
         .args(ssh::arguments(host, &home))
         .stdin(Stdio::null())
@@ -259,6 +265,43 @@ pub(super) fn is_connected(host: &Host) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
+}
+
+/// 인증을 마친 공유 연결이 살아 있는지.
+pub(super) fn is_connected(host: &Host) -> bool {
+    control(host, "check")
+}
+
+/// 유지할 연결이 없으면 백그라운드에 만듭니다. 실패해도 sftp가 직접 접속하며 이유를 알려 줍니다.
+pub(super) fn keep_connected(host: &Host) {
+    if is_connected(host) {
+        return;
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    let batch = if host.has_secret { "no" } else { "yes" };
+    let mut command = Command::new("/usr/bin/ssh");
+    command
+        .args(["-f", "-N", "-o", "ConnectTimeout=10", "-o"])
+        .arg(format!("BatchMode={batch}"))
+        .args(ssh::shared_options(&home))
+        .args(ssh::arguments(host, &home))
+        // 백그라운드 연결이 파이프를 붙잡지 않도록 모두 버립니다.
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if use_saved_secret(&mut command, host).is_ok() {
+        let _ = command.status();
+    }
+}
+
+/// 연결을 즉시 끊습니다. 이 연결을 쓰는 터미널 세션도 끝납니다.
+pub(super) fn disconnect(host: &Host) {
+    control(host, "exit");
+}
+
+/// 새 사용만 막습니다. 열려 있는 터미널 세션은 끝날 때까지 이어집니다.
+pub(super) fn release(host: &Host) {
+    control(host, "stop");
 }
 
 /// 원격 파일을 열어 볼 때 내려받아 두는 임시 폴더.
