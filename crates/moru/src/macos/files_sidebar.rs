@@ -1,4 +1,4 @@
-//! 원격 파일 목록 창. sftp는 별도 스레드에서 실행하고 타이머로 결과를 받습니다.
+//! 메인 창 왼쪽의 원격 파일 목록. sftp는 별도 스레드에서 실행하고 타이머로 결과를 받습니다.
 use super::sftp::{self, Change, Entry, Kind, Listing};
 use super::ssh::Host;
 use super::ssh_editor::symbol_button;
@@ -7,18 +7,17 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationDelegate, NSBackingStoreType,
-    NSButton, NSColor, NSControlSize, NSControlTextEditingDelegate, NSEventModifierFlags, NSFont,
-    NSImage, NSImageView, NSLayoutAttribute, NSLayoutConstraintOrientation, NSLineBreakMode,
-    NSModalResponseOK, NSOpenPanel, NSProgressIndicator, NSProgressIndicatorStyle, NSSavePanel,
-    NSScrollView, NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
-    NSTableViewDelegate, NSTableViewStyle, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
-    NSWindow, NSWindowStyleMask,
+    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationDelegate, NSBox, NSBoxType,
+    NSButton, NSColor, NSControlSize, NSControlTextEditingDelegate, NSEvent, NSEventModifierFlags,
+    NSFont, NSImage, NSImageView, NSLayoutAttribute, NSLayoutConstraintOrientation,
+    NSLineBreakMode, NSModalResponseOK, NSOpenPanel, NSProgressIndicator, NSProgressIndicatorStyle,
+    NSSavePanel, NSScrollView, NSStackView, NSTableCellView, NSTableColumn, NSTableView,
+    NSTableViewDataSource, NSTableViewDelegate, NSTableViewStyle, NSTextField,
+    NSUserInterfaceLayoutOrientation, NSView, NSWindow,
 };
 use objc2_foundation::{
     ns_string, NSArray, NSByteCountFormatter, NSByteCountFormatterCountStyle, NSIndexSet,
-    NSInteger, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
-    NSTimer,
+    NSInteger, NSNotification, NSObject, NSObjectProtocol, NSSize, NSString, NSTimer,
 };
 use std::cell::{Cell, OnceCell, RefCell};
 use std::io;
@@ -26,7 +25,12 @@ use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const ROW_HEIGHT: f64 = 42.0;
+const ROW_HEIGHT: f64 = 40.0;
+pub(super) const WIDTH: f64 = 290.0;
+/// 사이드바를 열 때 오른쪽 파일 보기에 남길 최소 창 너비.
+const WINDOW_WIDTH: f64 = 1100.0;
+/// 연결 상태를 확인하는 간격(초).
+const HEARTBEAT: f64 = 5.0;
 /// 이보다 큰 파일은 열기 전에 확인합니다.
 const LARGE_FILE: u64 = 100 * 1024 * 1024;
 /// 터미널에서 비밀번호 등을 입력할 시간을 감안한 접속 대기 시간.
@@ -41,10 +45,21 @@ enum Event {
     Connected(Host, Listing),
     /// 접속이 확인되지 않았거나 SFTP를 지원하지 않습니다.
     GaveUp,
+    /// 공유 연결이 살아 있는지.
+    Alive(bool),
 }
 
 struct Views {
     window: Retained<NSWindow>,
+    /// 창을 나눈 왼쪽 칸. 서버를 고르기 전에는 숨깁니다.
+    pane: Retained<NSView>,
+    /// 창 아래의 상태바.
+    bar: Retained<NSView>,
+    /// 연결 상태를 색으로 알리는 작은 점.
+    dot: Retained<NSTextField>,
+    connection: Retained<NSTextField>,
+    destination: Retained<NSTextField>,
+    reconnect: Retained<NSButton>,
     path: Retained<NSTextField>,
     table: Retained<NSTableView>,
     status: Retained<NSTextField>,
@@ -68,6 +83,8 @@ pub(super) struct State {
     /// 결과를 기다리는 스레드 수. 0이면 타이머를 멈춥니다.
     pending: Cell<usize>,
     timer: RefCell<Option<Retained<NSTimer>>>,
+    /// 사이드바가 보이는 동안 연결 상태를 확인합니다.
+    heartbeat: RefCell<Option<Retained<NSTimer>>>,
 }
 
 define_class!(
@@ -75,20 +92,20 @@ define_class!(
     #[unsafe(super = NSObject)]
     #[thread_kind = MainThreadOnly]
     #[ivars = State]
-    pub(super) struct FilesWindow;
+    pub(super) struct FilesSidebar;
 
-    unsafe impl NSObjectProtocol for FilesWindow {}
+    unsafe impl NSObjectProtocol for FilesSidebar {}
 
-    unsafe impl NSTableViewDataSource for FilesWindow {
+    unsafe impl NSTableViewDataSource for FilesSidebar {
         #[unsafe(method(numberOfRowsInTableView:))]
         fn row_count(&self, _: &NSTableView) -> NSInteger {
             self.ivars().entries.borrow().len() as NSInteger
         }
     }
 
-    unsafe impl NSControlTextEditingDelegate for FilesWindow {}
+    unsafe impl NSControlTextEditingDelegate for FilesSidebar {}
 
-    unsafe impl NSTableViewDelegate for FilesWindow {
+    unsafe impl NSTableViewDelegate for FilesSidebar {
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn row_view(
             &self,
@@ -105,10 +122,34 @@ define_class!(
         }
     }
 
-    impl FilesWindow {
+    impl FilesSidebar {
         #[unsafe(method(poll:))]
         fn poll(&self, _: &NSTimer) {
             self.receive();
+        }
+
+        #[unsafe(method(checkConnection:))]
+        fn check_connection(&self, _: &NSTimer) {
+            // 앞선 확인이나 작업이 끝나지 않았으면 건너뜁니다.
+            if self.ivars().pending.get() == 0 {
+                if let Some(host) = self.host() {
+                    self.spawn(move || Event::Alive(sftp::is_connected(&host)));
+                }
+            }
+        }
+
+        #[unsafe(method(disconnectServer:))]
+        fn disconnect_server(&self, _: Option<&AnyObject>) {
+            let Some(host) = self.host() else { return };
+            let s = strings();
+            if self.confirm(
+                &(s.files_disconnect_title)(host.title()),
+                s.files_disconnect_message,
+                s.files_disconnect,
+            ) {
+                sftp::disconnect(&host);
+                self.hide();
+            }
         }
 
         #[unsafe(method(openEntry:))]
@@ -182,8 +223,14 @@ define_class!(
     }
 );
 
-impl FilesWindow {
-    pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
+impl FilesSidebar {
+    /// `pane`은 `window`를 나눈 왼쪽 칸이고 `bar`는 아래의 상태바 자리입니다.
+    pub fn new(
+        mtm: MainThreadMarker,
+        window: Retained<NSWindow>,
+        pane: Retained<NSView>,
+        bar: Retained<NSView>,
+    ) -> Retained<Self> {
         let (sender, receiver) = channel();
         let this = Self::alloc(mtm).set_ivars(State {
             views: OnceCell::new(),
@@ -196,21 +243,33 @@ impl FilesWindow {
             busy: Cell::new(false),
             pending: Cell::new(0),
             timer: RefCell::default(),
+            heartbeat: RefCell::default(),
         });
         // NSObject의 지정 초기화 메서드는 인자가 없습니다.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
-        let views = this.build();
+        let views = this.build(window, pane, bar);
         let _ = this.ivars().views.set(views);
         this
     }
 
-    /// 창을 열고 접속 직후의 폴더를 읽습니다. 터미널 연결이 없으면 직접 접속합니다.
+    /// 보고 있던 서버의 정보가 바뀌거나 삭제되면 닫습니다.
+    pub fn forget(&self, id: &str) {
+        if self.host().is_some_and(|h| h.id == id) {
+            self.hide();
+        }
+    }
+
+    fn host(&self) -> Option<Host> {
+        self.ivars().host.borrow().clone()
+    }
+
+    /// 사이드바를 열고 접속 직후의 폴더를 읽습니다. 유지 중인 연결이 없으면 만듭니다.
     pub fn browse(&self, host: Host) {
         self.switch_to(host);
         self.load(String::new());
     }
 
-    /// 터미널 접속이 성공하고 SFTP를 쓸 수 있으면 목록 창을 엽니다.
+    /// 터미널 접속이 성공하고 SFTP를 쓸 수 있으면 사이드바를 엽니다.
     pub fn watch(&self, host: Host) {
         self.spawn(move || {
             let started = Instant::now();
@@ -236,15 +295,75 @@ impl FilesWindow {
         state.generation.set(state.generation.get() + 1);
         let views = self.views();
         views
-            .window
-            .setTitle(&NSString::from_str(&(strings().files_title)(host.title())));
+            .destination
+            .setStringValue(&NSString::from_str(&summary(&host)));
         *state.host.borrow_mut() = Some(host);
+        self.set_connection(true);
         state.path.borrow_mut().clear();
         views.path.setStringValue(ns_string!(""));
         self.show_entries(Vec::new());
         self.set_busy(None);
+        self.reveal();
+    }
+
+    fn reveal(&self) {
+        let views = self.views();
+        if views.pane.isHidden() {
+            // 파일 보기가 좁아지지 않도록 창을 넓힙니다.
+            let mut frame = views.window.frame();
+            if frame.size.width < WINDOW_WIDTH {
+                frame.origin.x =
+                    (frame.origin.x - (WINDOW_WIDTH - frame.size.width) / 2.0).max(0.0);
+                frame.size.width = WINDOW_WIDTH;
+                views.window.setFrame_display(frame, true);
+            }
+            views.pane.setHidden(false);
+        }
+        views.bar.setHidden(false);
+        if self.ivars().heartbeat.borrow().is_none() {
+            // 대상인 이 객체는 checkConnection:을 구현합니다.
+            let timer = unsafe {
+                NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+                    HEARTBEAT,
+                    self,
+                    sel!(checkConnection:),
+                    None,
+                    true,
+                )
+            };
+            *self.ivars().heartbeat.borrow_mut() = Some(timer);
+        }
+        // 앱을 앞으로 가져오지 않으므로 터미널의 포커스는 그대로입니다.
         views.window.makeKeyAndOrderFront(None);
         views.window.makeFirstResponder(Some(&views.table));
+    }
+
+    fn hide(&self) {
+        let state = self.ivars();
+        state.generation.set(state.generation.get() + 1);
+        *state.host.borrow_mut() = None;
+        if let Some(timer) = state.heartbeat.borrow_mut().take() {
+            timer.invalidate();
+        }
+        self.show_entries(Vec::new());
+        self.set_busy(None);
+        let views = self.views();
+        views.pane.setHidden(true);
+        views.bar.setHidden(true);
+    }
+
+    /// 상태바의 점 색과 문구로 연결 상태를 알립니다.
+    fn set_connection(&self, alive: bool) {
+        let s = strings();
+        let views = self.views();
+        let (text, color) = if alive {
+            (s.files_connected, NSColor::systemGreenColor())
+        } else {
+            (s.files_disconnected, NSColor::systemRedColor())
+        };
+        views.dot.setTextColor(Some(&color));
+        views.connection.setStringValue(&NSString::from_str(text));
+        views.reconnect.setHidden(alive);
     }
 
     fn spawn(&self, job: impl FnOnce() -> Event + Send + 'static) {
@@ -294,6 +413,7 @@ impl FilesWindow {
         match event {
             Event::Listed(Ok(listing)) => {
                 self.set_busy(None);
+                self.set_connection(true);
                 self.show_listing(listing);
             }
             Event::Listed(Err(error)) => {
@@ -316,6 +436,7 @@ impl FilesWindow {
                 let path = self.ivars().path.borrow().clone();
                 self.load(path);
             }
+            Event::Alive(alive) => self.set_connection(alive),
             Event::Connected(..) | Event::GaveUp => {}
         }
     }
@@ -329,7 +450,10 @@ impl FilesWindow {
             return;
         };
         self.set_busy(Some(status));
-        self.spawn(move || job(host));
+        self.spawn(move || {
+            sftp::keep_connected(&host);
+            job(host)
+        });
     }
 
     fn load(&self, path: String) {
@@ -623,8 +747,6 @@ impl FilesWindow {
             entry.modified.clone()
         };
         let meta = label(&meta, 11.0, &NSColor::secondaryLabelColor());
-        let permissions = label(&entry.permissions, 10.0, &NSColor::tertiaryLabelColor());
-        permissions.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(10.0, 0.0)));
         let text =
             NSStackView::stackViewWithViews(&NSArray::<NSView>::from_slice(&[&name, &meta]), mtm);
         text.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
@@ -633,7 +755,11 @@ impl FilesWindow {
 
         // NSTableCellView는 선택된 줄의 글자색을 알아서 바꿉니다.
         let cell = NSTableCellView::new(mtm);
-        for view in [&icon as &NSView, &text, &permissions] {
+        cell.setToolTip(Some(&NSString::from_str(&format!(
+            "{}\n{}",
+            entry.name, entry.permissions
+        ))));
+        for view in [&icon as &NSView, &text] {
             view.setTranslatesAutoresizingMaskIntoConstraints(false);
             cell.addSubview(view);
             view.centerYAnchor()
@@ -643,96 +769,88 @@ impl FilesWindow {
         for constraint in [
             icon.leadingAnchor()
                 .constraintEqualToAnchor_constant(&cell.leadingAnchor(), 2.0),
-            icon.widthAnchor().constraintEqualToConstant(22.0),
+            icon.widthAnchor().constraintEqualToConstant(20.0),
             text.leadingAnchor()
-                .constraintEqualToAnchor_constant(&icon.trailingAnchor(), 8.0),
-            permissions
-                .trailingAnchor()
-                .constraintEqualToAnchor_constant(&cell.trailingAnchor(), -2.0),
+                .constraintEqualToAnchor_constant(&icon.trailingAnchor(), 6.0),
         ] {
             constraint.setActive(true);
         }
         text.trailingAnchor()
-            .constraintLessThanOrEqualToAnchor_constant(&permissions.leadingAnchor(), -10.0)
+            .constraintLessThanOrEqualToAnchor_constant(&cell.trailingAnchor(), -2.0)
             .setActive(true);
         Some(Retained::into_super(cell))
     }
 
-    fn build(&self) -> Views {
+    fn build(
+        &self,
+        window: Retained<NSWindow>,
+        pane: Retained<NSView>,
+        bar: Retained<NSView>,
+    ) -> Views {
         let mtm = self.mtm();
         let s = strings();
-        // 창은 이 객체가 닫은 뒤에도 계속 보관합니다.
-        let window = unsafe {
-            let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(mtm),
-                NSRect::new(NSPoint::ZERO, NSSize::new(620.0, 480.0)),
-                NSWindowStyleMask::Titled
-                    | NSWindowStyleMask::Closable
-                    | NSWindowStyleMask::Miniaturizable
-                    | NSWindowStyleMask::Resizable,
-                NSBackingStoreType::Buffered,
-                false,
-            );
-            window.setReleasedWhenClosed(false);
-            window
-        };
-        window.setContentMinSize(NSSize::new(480.0, 320.0));
-        window.center();
-
-        let command = NSEventModifierFlags::Command;
-        let icon = |symbol: &str, hint: &str, action: Sel, key: &str| {
+        // 단축키는 목록에 포커스가 있을 때만 동작하므로 버튼에는 걸지 않습니다.
+        let icon = |symbol: &str, hint: &str, action: Sel| {
             let button = symbol_button(self, mtm, symbol, hint, action);
             button.setBordered(false);
-            button.setKeyEquivalent(&NSString::from_str(key));
-            button.setKeyEquivalentModifierMask(command);
             button
                 .widthAnchor()
-                .constraintEqualToConstant(28.0)
+                .constraintEqualToConstant(26.0)
                 .setActive(true);
             button
         };
-        // U+F700은 위쪽 화살표, U+0008은 Delete(⌫) 키입니다.
-        let up = icon("arrow.up", s.files_up, sel!(goUp:), "\u{f700}");
-        let refresh = icon("arrow.clockwise", s.files_refresh, sel!(refreshFiles:), "r");
-        let upload = icon(
-            "square.and.arrow.up",
-            s.files_upload,
-            sel!(uploadFiles:),
-            "u",
-        );
-        let folder = icon(
-            "folder.badge.plus",
-            s.files_new_folder,
-            sel!(newFolder:),
-            "n",
-        );
+        let up = icon("arrow.up", s.files_up, sel!(goUp:));
+        let refresh = icon("arrow.clockwise", s.files_refresh, sel!(refreshFiles:));
+        let upload = icon("square.and.arrow.up", s.files_upload, sel!(uploadFiles:));
+        let folder = icon("folder.badge.plus", s.files_new_folder, sel!(newFolder:));
         let download = icon(
             "square.and.arrow.down",
             s.files_download,
             sel!(downloadEntry:),
-            "s",
         );
-        let rename = icon("pencil", s.files_rename, sel!(renameEntry:), "e");
-        let delete = icon("trash", s.files_delete, sel!(deleteEntry:), "\u{8}");
-        // 대상인 이 객체는 openEntry:를 구현합니다.
-        let open = unsafe {
-            NSButton::buttonWithTitle_target_action(
-                &NSString::from_str(s.files_open),
-                Some(self),
-                Some(sel!(openEntry:)),
-                mtm,
-            )
+        let rename = icon("pencil", s.files_rename, sel!(renameEntry:));
+        let delete = icon("trash", s.files_delete, sel!(deleteEntry:));
+        // 상태바의 작은 글자 버튼.
+        let on_bar = |title: &str, action: Sel| {
+            // 대상인 이 객체가 두 동작을 구현합니다.
+            let button = unsafe {
+                NSButton::buttonWithTitle_target_action(
+                    &NSString::from_str(title),
+                    Some(self),
+                    Some(action),
+                    mtm,
+                )
+            };
+            button.setBordered(false);
+            button.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+            button
         };
-        open.setKeyEquivalent(ns_string!("\r"));
-        open.setControlSize(NSControlSize::Large);
+        let reconnect = on_bar(s.files_reconnect, sel!(refreshFiles:));
+        let disconnect = on_bar(s.files_disconnect, sel!(disconnectServer:));
 
+        let truncating = |label: &NSTextField, mode: NSLineBreakMode| {
+            label.setLineBreakMode(mode);
+            label.setContentCompressionResistancePriority_forOrientation(
+                250.0,
+                NSLayoutConstraintOrientation::Horizontal,
+            );
+        };
+        let on_bar_label = |color: &NSColor| {
+            let label = NSTextField::labelWithString(&NSString::new(), mtm);
+            label.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+            label.setTextColor(Some(color));
+            label
+        };
+        let dot = on_bar_label(&NSColor::secondaryLabelColor());
+        dot.setStringValue(ns_string!("●"));
+        let connection = on_bar_label(&NSColor::labelColor());
+        let destination = on_bar_label(&NSColor::secondaryLabelColor());
+        truncating(&destination, NSLineBreakMode::ByTruncatingMiddle);
         let path = NSTextField::labelWithString(&NSString::new(), mtm);
-        path.setLineBreakMode(NSLineBreakMode::ByTruncatingHead);
+        path.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+        path.setTextColor(Some(&NSColor::secondaryLabelColor()));
         path.setSelectable(true);
-        path.setContentCompressionResistancePriority_forOrientation(
-            250.0,
-            NSLayoutConstraintOrientation::Horizontal,
-        );
+        truncating(&path, NSLineBreakMode::ByTruncatingHead);
         let spacer = || {
             let spacer = NSView::new(mtm);
             spacer.setContentHuggingPriority_forOrientation(
@@ -743,18 +861,19 @@ impl FilesWindow {
         };
         let row = |views: &[&NSView]| {
             let stack = NSStackView::stackViewWithViews(&NSArray::from_slice(views), mtm);
-            stack.setSpacing(6.0);
+            stack.setSpacing(4.0);
             stack
         };
-        let header = row(&[&up, &path, &spacer(), &refresh]);
+        let location = row(&[&up, &path, &spacer(), &refresh]);
 
-        let table = NSTableView::new(mtm);
+        let table = FileTable::new(mtm);
         let column =
             NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("file"));
         table.addTableColumn(&column);
         table.setHeaderView(None);
         table.setRowHeight(ROW_HEIGHT);
         table.setStyle(NSTableViewStyle::Inset);
+        table.setBackgroundColor(&NSColor::clearColor());
         // 데이터 소스, 대리자, 대상은 이 객체이고 선택자는 위에서 구현했습니다.
         unsafe {
             table.setDataSource(Some(ProtocolObject::from_ref(self)));
@@ -764,65 +883,187 @@ impl FilesWindow {
         }
         let scroll = NSScrollView::new(mtm);
         scroll.setHasVerticalScroller(true);
+        scroll.setDrawsBackground(false);
         scroll.setDocumentView(Some(&table));
 
         let spinner = NSProgressIndicator::new(mtm);
         spinner.setStyle(NSProgressIndicatorStyle::Spinning);
         spinner.setControlSize(NSControlSize::Small);
         spinner.setDisplayedWhenStopped(false);
-        let status = NSTextField::labelWithString(&NSString::new(), mtm);
-        status.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        let footer = row(&[
-            &upload,
-            &folder,
+        let status = on_bar_label(&NSColor::secondaryLabelColor());
+        let items = row(&[
+            &dot,
+            &connection,
+            &destination,
             &spacer(),
             &spinner,
             &status,
-            &spacer(),
-            &download,
-            &rename,
-            &delete,
-            &open,
+            &reconnect,
+            &disconnect,
         ]);
-
-        let root = window.contentView().expect("NSWindow content view");
-        for (view, inset) in [(&header as &NSView, 10.0), (&scroll, 0.0), (&footer, 12.0)] {
+        items.setSpacing(8.0);
+        let line = NSBox::new(mtm);
+        line.setBoxType(NSBoxType::Separator);
+        for (view, inset) in [(&line as &NSView, 0.0), (&items as &NSView, 10.0)] {
             view.setTranslatesAutoresizingMaskIntoConstraints(false);
-            root.addSubview(view);
+            bar.addSubview(view);
             view.leadingAnchor()
-                .constraintEqualToAnchor_constant(&root.leadingAnchor(), inset)
+                .constraintEqualToAnchor_constant(&bar.leadingAnchor(), inset)
                 .setActive(true);
             view.trailingAnchor()
-                .constraintEqualToAnchor_constant(&root.trailingAnchor(), -inset)
+                .constraintEqualToAnchor_constant(&bar.trailingAnchor(), -inset)
                 .setActive(true);
         }
         for constraint in [
-            header
+            line.topAnchor().constraintEqualToAnchor(&bar.topAnchor()),
+            items
+                .centerYAnchor()
+                .constraintEqualToAnchor(&bar.centerYAnchor()),
+        ] {
+            constraint.setActive(true);
+        }
+        let footer = row(&[&upload, &folder, &spacer(), &download, &rename, &delete]);
+
+        for view in [&location as &NSView, &scroll, &footer] {
+            view.setTranslatesAutoresizingMaskIntoConstraints(false);
+            pane.addSubview(view);
+            let inset = if view == &*scroll as &NSView {
+                0.0
+            } else {
+                10.0
+            };
+            view.leadingAnchor()
+                .constraintEqualToAnchor_constant(&pane.leadingAnchor(), inset)
+                .setActive(true);
+            view.trailingAnchor()
+                .constraintEqualToAnchor_constant(&pane.trailingAnchor(), -inset)
+                .setActive(true);
+        }
+        for constraint in [
+            location
                 .topAnchor()
-                .constraintEqualToAnchor_constant(&root.topAnchor(), 10.0),
+                .constraintEqualToAnchor_constant(&pane.topAnchor(), 10.0),
             scroll
                 .topAnchor()
-                .constraintEqualToAnchor_constant(&header.bottomAnchor(), 8.0),
+                .constraintEqualToAnchor_constant(&location.bottomAnchor(), 4.0),
             footer
                 .topAnchor()
-                .constraintEqualToAnchor_constant(&scroll.bottomAnchor(), 10.0),
+                .constraintEqualToAnchor_constant(&scroll.bottomAnchor(), 6.0),
             footer
                 .bottomAnchor()
-                .constraintEqualToAnchor_constant(&root.bottomAnchor(), -10.0),
+                .constraintEqualToAnchor_constant(&pane.bottomAnchor(), -8.0),
         ] {
             constraint.setActive(true);
         }
 
         Views {
             window,
+            pane,
+            bar,
+            dot,
+            connection,
+            destination,
+            reconnect,
             path,
-            table,
+            table: Retained::into_super(table),
             status,
             spinner,
             always: vec![up, refresh, upload, folder],
-            on_selection: vec![download, rename, delete, open],
+            on_selection: vec![download, rename, delete],
         }
     }
+}
+
+define_class!(
+    // 키 처리만 덧붙이며 NSTableView의 다른 동작은 그대로입니다.
+    #[unsafe(super = NSTableView)]
+    #[thread_kind = MainThreadOnly]
+    struct FileTable;
+
+    unsafe impl NSObjectProtocol for FileTable {}
+
+    impl FileTable {
+        // ⌘ 조합은 keyDown:이 아니라 창의 모든 뷰에 단축키로 전달됩니다.
+        #[unsafe(method(performKeyEquivalent:))]
+        fn key_equivalent(&self, event: &NSEvent) -> bool {
+            let this = std::ptr::from_ref(self).cast::<u8>();
+            let focused = self
+                .window()
+                .and_then(|window| window.firstResponder())
+                .is_some_and(|responder| Retained::as_ptr(&responder).cast::<u8>() == this);
+            // 해당하지 않으면 NSTableView의 기본 처리를 그대로 부릅니다.
+            (focused && self.perform(event))
+                || unsafe { msg_send![super(self), performKeyEquivalent: event] }
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            if !self.perform(event) {
+                // NSTableView의 기본 처리를 그대로 부릅니다.
+                unsafe { msg_send![super(self), keyDown: event] }
+            }
+        }
+    }
+);
+
+impl FileTable {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+        // NSTableView의 init은 인자가 없습니다.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    /// 목록의 단축키이면 대상에게 동작을 보냅니다.
+    fn perform(&self, event: &NSEvent) -> bool {
+        let command = event
+            .modifierFlags()
+            .contains(NSEventModifierFlags::Command);
+        // 한글 입력 상태에서 `charactersIgnoringModifiers`는 ⌘R을 `ㄱ`으로 알려 줍니다.
+        // ⌘를 누른 동안의 `characters`는 영문 글자입니다.
+        let key = if command {
+            event.characters()
+        } else {
+            event.charactersIgnoringModifiers()
+        };
+        let key = key
+            .map(|s| s.to_string().to_lowercase())
+            .unwrap_or_default();
+        let Some(action) = shortcut(command, &key) else {
+            return false;
+        };
+        // 대상인 FilesSidebar가 이 선택자들을 구현합니다.
+        unsafe {
+            let app = NSApplication::sharedApplication(self.mtm());
+            app.sendAction_to_from(action, self.target().as_deref(), Some(self));
+        }
+        true
+    }
+}
+
+/// 목록에서 누른 키에 해당하는 동작.
+fn shortcut(command: bool, key: &str) -> Option<Sel> {
+    // U+F700은 위쪽 화살표, U+007F와 U+0008은 Delete(⌫) 키입니다.
+    Some(match (command, key) {
+        (false, "\r") => sel!(openEntry:),
+        (true, "\u{f700}") => sel!(goUp:),
+        (true, "r") => sel!(refreshFiles:),
+        (true, "u") => sel!(uploadFiles:),
+        (true, "n") => sel!(newFolder:),
+        (true, "s") => sel!(downloadEntry:),
+        (true, "e") => sel!(renameEntry:),
+        (true, "\u{7f}" | "\u{8}") => sel!(deleteEntry:),
+        _ => return None,
+    })
+}
+
+/// 상태바에 보일 접속 대상과 인증 방식.
+fn summary(host: &Host) -> String {
+    let s = strings();
+    let sign_in = match Path::new(&host.key_path).file_name() {
+        Some(file) => format!("{} {}", s.ssh_key, file.to_string_lossy()),
+        None => s.ssh_password.to_owned(),
+    };
+    format!("{} · {} · {sign_in}", host.title(), host.destination())
 }
 
 /// macOS가 자모를 분리해 돌려준 이름(NFD)을 조합형(NFC)으로 바꿉니다.

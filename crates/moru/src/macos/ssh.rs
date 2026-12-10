@@ -216,6 +216,20 @@ pub(super) fn control_path(home: &str) -> String {
     format!("{}/.ssh/moru-%C", home.replace('%', "%%"))
 }
 
+/// 연결을 만들고 계속 유지하는 옵션. 끊긴 연결은 90초 안에 알아챕니다.
+pub(super) fn shared_options(home: &str) -> Vec<String> {
+    [
+        "ControlMaster=auto".to_owned(),
+        format!("ControlPath={}", control_path(home)),
+        "ControlPersist=yes".to_owned(),
+        "ServerAliveInterval=30".to_owned(),
+        "ServerAliveCountMax=3".to_owned(),
+    ]
+    .into_iter()
+    .flat_map(|option| ["-o".to_owned(), option])
+    .collect()
+}
+
 /// 터미널에서 실행할 셸 스크립트. 비밀 값은 담지 않으며 실행하자마자 스스로를 지웁니다.
 pub(super) fn script(host: &Host, home: &str, askpass: &str, failed: &str) -> String {
     let mut script = String::from("#!/bin/sh\nrm -f -- \"$0\"\nclear\n");
@@ -226,17 +240,9 @@ pub(super) fn script(host: &Host, home: &str, askpass: &str, failed: &str) -> St
             quote(&host.id),
         ));
     }
-    // 파일 목록이 다시 인증하지 않도록 이 연결을 공유합니다. 터미널을 닫으면 함께 끝납니다.
+    // 파일 목록이 다시 인증하지 않도록 이 연결을 공유합니다. 터미널을 닫아도 유지됩니다.
     script.push_str("mkdir -p -m 700 \"$HOME/.ssh\"\n");
-    let shared = [
-        "-o".to_owned(),
-        "ControlMaster=auto".to_owned(),
-        "-o".to_owned(),
-        format!("ControlPath={}", control_path(home)),
-        "-o".to_owned(),
-        "ControlPersist=no".to_owned(),
-    ];
-    let args: Vec<_> = shared
+    let args: Vec<_> = shared_options(home)
         .iter()
         .chain(&arguments(host, home))
         .map(|a| quote(a))
@@ -382,6 +388,7 @@ mod tests {
             text.contains("'ControlPath=/Users/me/.ssh/moru-%C'"),
             "{text}"
         );
+        assert!(text.contains("'ControlPersist=yes'"), "{text}");
         h.has_secret = false;
         assert!(!script(&h, "/Users/me", "moru", "실패").contains("SSH_ASKPASS"));
     }

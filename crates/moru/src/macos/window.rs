@@ -1,4 +1,5 @@
 use super::file::{Mode, OpenFile};
+use super::files_sidebar;
 use super::markdown;
 use super::settings::Settings;
 use super::strings::strings;
@@ -15,6 +16,7 @@ use objc2_app_kit::{
     NSLayoutGuide, NSScrollView, NSSegmentedControl, NSStackView, NSTextField, NSTextView,
     NSTitlebarAccessoryViewController, NSTitlebarSeparatorStyle, NSUserInterfaceLayoutOrientation,
     NSView, NSWindow, NSWindowStyleMask, NSWorkspace,
+    NSSplitView, NSSplitViewDividerStyle, NSVisualEffectMaterial, NSVisualEffectView,
 };
 use objc2_foundation::{
     ns_string, MainThreadMarker, NSArray, NSNumber, NSObjectNSKeyValueCoding, NSPoint, NSRange,
@@ -31,9 +33,14 @@ const FOOTER_HEIGHT: f64 = 32.0;
 /// File-open reveal and view-switch cross-fade, in seconds.
 const REVEAL: f64 = 0.16;
 const SWITCH: f64 = 0.12;
+const STATUS_HEIGHT: f64 = 24.0;
 
 pub(super) struct ReaderWindow {
     pub window: Retained<NSWindow>,
+    /// 원격 파일 목록이 들어갈 왼쪽 칸. 접속하기 전에는 숨깁니다.
+    pub sidebar: Retained<NSView>,
+    /// 창 아래의 연결 상태바. 접속하기 전에는 숨깁니다.
+    pub status_bar: Retained<NSView>,
     welcome: Retained<NSStackView>,
     reader: Retained<NSView>,
     modes: Retained<NSSegmentedControl>,
@@ -84,7 +91,7 @@ impl ReaderWindow {
         window.setContentMinSize(NSSize::new(660.0, 320.0));
         window.center();
 
-        let root = window.contentView().expect("NSWindow content view");
+        let (sidebar, root, status_bar) = split(delegate, &window);
         let welcome = welcome_view(delegate, &root);
         let reader = NSView::new(mtm);
         fill(&root, &reader, 0.0, 0.0);
@@ -230,6 +237,8 @@ impl ReaderWindow {
 
         Self {
             window,
+            sidebar,
+            status_bar,
             welcome,
             reader,
             modes,
@@ -461,6 +470,62 @@ impl ReaderWindow {
         self.page_input
             .setStringValue(&NSString::from_str(&number.to_string()));
     }
+}
+
+/// 창을 왼쪽 사이드바, 오른쪽 파일 보기, 아래 상태바로 나눕니다.
+/// 숨긴 사이드바와 상태바는 자리를 차지하지 않습니다.
+fn split(
+    delegate: &Delegate,
+    window: &NSWindow,
+) -> (Retained<NSView>, Retained<NSView>, Retained<NSView>) {
+    let mtm = delegate.mtm();
+    let split = NSSplitView::new(mtm);
+    // 대리자는 창보다 오래 살며, 숨긴 사이드바의 구분선을 감춥니다.
+    split.setDelegate(Some(ProtocolObject::from_ref(delegate)));
+    split.setVertical(true);
+    split.setDividerStyle(NSSplitViewDividerStyle::Thin);
+    let effect = NSVisualEffectView::new(mtm);
+    effect.setMaterial(NSVisualEffectMaterial::Sidebar);
+    let sidebar = Retained::into_super(effect);
+    let content = NSView::new(mtm);
+    split.addArrangedSubview(&sidebar);
+    split.addArrangedSubview(&content);
+    // 창 크기를 바꾸면 파일 보기가 늘고 줄어듭니다.
+    split.setHoldingPriority_forSubviewAtIndex(260.0, 0);
+    for (view, width) in [(&sidebar, files_sidebar::WIDTH), (&content, 480.0)] {
+        view.setTranslatesAutoresizingMaskIntoConstraints(false);
+        view.widthAnchor()
+            .constraintGreaterThanOrEqualToConstant(width.min(240.0))
+            .setActive(true);
+    }
+    let preferred = sidebar
+        .widthAnchor()
+        .constraintEqualToConstant(files_sidebar::WIDTH);
+    // 구분선을 끌면 바뀔 수 있는 기본 너비입니다.
+    // 구분선을 끄는 우선순위(490)보다 낮아야 합니다.
+    preferred.setPriority(480.0);
+    preferred.setActive(true);
+    sidebar.setHidden(true);
+
+    let status_bar = NSView::new(mtm);
+    status_bar.setHidden(true);
+    let stack = NSStackView::stackViewWithViews(
+        &NSArray::<NSView>::from_slice(&[&split, &status_bar]),
+        mtm,
+    );
+    stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    stack.setSpacing(0.0);
+    for view in [&split as &NSView, &status_bar] {
+        view.widthAnchor()
+            .constraintEqualToAnchor(&stack.widthAnchor())
+            .setActive(true);
+    }
+    status_bar
+        .heightAnchor()
+        .constraintEqualToConstant(STATUS_HEIGHT)
+        .setActive(true);
+    window.setContentView(Some(&stack));
+    (sidebar, content, status_bar)
 }
 
 fn markdown_view(mtm: MainThreadMarker, frame: NSRect) -> Retained<WKWebView> {
