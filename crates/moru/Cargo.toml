@@ -11,7 +11,7 @@ moru-reader = { path = "../reader" }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
-    "std", "NSAlert", "NSApplication", "NSButton", "NSButtonCell", "NSCell", "NSClipView",
+    "std", "NSAccessibility", "NSAlert", "NSApplication", "NSButton", "NSButtonCell", "NSCell", "NSClipView",
     "NSColor", "NSControl", "NSFont", "NSFontDescriptor", "NSGraphics", "NSImage", "NSImageView", "NSLayoutManager",
     "NSLayoutAnchor", "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSOpenPanel",
     "NSPanel", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScrollView", "NSSegmentedControl",

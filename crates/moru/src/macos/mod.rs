@@ -7,6 +7,7 @@ mod pty;
 mod settings;
 mod settings_window;
 mod sftp;
+mod slide;
 mod ssh;
 mod ssh_card;
 mod ssh_editor;
@@ -217,6 +218,14 @@ define_class!(
         fn toggle_terminal(&self, _: Option<&AnyObject>) {
             if let Some(terminal) = self.ivars().terminal.get() {
                 terminal.toggle();
+            }
+        }
+
+        #[unsafe(method(toggleFileList:))]
+        fn toggle_file_list(&self, _: Option<&AnyObject>) {
+            // 접속 목록을 연 적이 없으면 파일 목록도 없습니다.
+            if let Some(connections) = self.ivars().ssh_window.get() {
+                connections.toggle_file_list();
             }
         }
 
