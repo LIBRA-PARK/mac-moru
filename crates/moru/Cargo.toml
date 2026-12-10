@@ -11,7 +11,7 @@ pulldown-cmark = { version = "0.13.6", default-features = false, features = ["ht
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std", "NSAlert", "NSApplication", "NSButton", "NSButtonCell", "NSCell", "NSClipView",
-    "NSColor", "NSControl", "NSFont", "NSFontDescriptor", "NSGraphics", "NSImage", "NSImageView",
+    "NSColor", "NSControl", "NSFont", "NSFontDescriptor", "NSGraphics", "NSImage", "NSImageView", "NSLayoutManager",
     "NSLayoutAnchor", "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSOpenPanel",
     "NSPanel", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScrollView", "NSSegmentedControl",
     "NSStackView", "NSUserInterfaceLayout", "objc2-core-foundation", "NSText", "NSTextContainer", "NSTextField", "NSTextView", "NSView", "NSAppearance", "NSGridView", "NSPopUpButton", "NSStepper", "NSWindow", "NSWorkspace"

@@ -277,8 +277,24 @@ impl ReaderWindow {
 
     /// Changes only the font, so the reading position and selection stay put.
     pub fn set_text_font_size(&self, size: f64) {
-        if self.mode() == Mode::Text {
-            self.text.setFont(Some(&NSFont::systemFontOfSize(size)));
+        if self.mode() != Mode::Text {
+            return;
+        }
+        // Keep the first visible character on top; the old offset lands elsewhere once lines resize.
+        let top = self
+            .text
+            .characterIndexForInsertionAtPoint(self.text.visibleRect().origin);
+        self.text.setFont(Some(&NSFont::systemFontOfSize(size)));
+        // Asking for the layout manager keeps this text view on TextKit 1, which is fine for plain text.
+        if let Some(layout) = unsafe { self.text.layoutManager() } {
+            let glyph = layout.glyphIndexForCharacterAtIndex(top);
+            // A null range pointer is allowed; the call lays out text up to this glyph.
+            let line = unsafe {
+                layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut())
+            };
+            let inset = self.text.textContainerOrigin();
+            self.text
+                .scrollPoint(NSPoint::new(0.0, line.origin.y + inset.y));
         }
     }
 
