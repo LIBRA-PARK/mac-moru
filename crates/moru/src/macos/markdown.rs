@@ -1,5 +1,3 @@
-#![allow(dead_code)] // Removed once the window displays markdown.
-
 use pulldown_cmark::{html, Options, Parser};
 use std::fs;
 use std::path::Path;

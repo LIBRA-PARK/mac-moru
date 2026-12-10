@@ -1,4 +1,5 @@
 use super::file::{Mode, OpenFile};
+use super::markdown;
 use super::Delegate;
 use moru_reader::format_hex;
 use objc2::rc::Retained;
@@ -13,6 +14,7 @@ use objc2_foundation::{
     ns_string, MainThreadMarker, NSArray, NSPoint, NSRange, NSRect, NSSize, NSString,
 };
 use objc2_quick_look_ui::{QLPreviewView, QLPreviewViewStyle};
+use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebpagePreferences};
 
 const HEADER_HEIGHT: f64 = 54.0;
 const FOOTER_HEIGHT: f64 = 42.0;
@@ -25,6 +27,7 @@ pub(super) struct ReaderWindow {
     scroll: Retained<NSScrollView>,
     text: Retained<NSTextView>,
     preview: Option<Retained<QLPreviewView>>,
+    markdown_view: Retained<WKWebView>,
     status: Retained<NSTextField>,
     pager: Retained<NSStackView>,
     pub page_input: Retained<NSTextField>,
@@ -101,7 +104,9 @@ impl ReaderWindow {
             fill(&reader, view, HEADER_HEIGHT, FOOTER_HEIGHT);
             view.setHidden(true);
         }
-        modes.setEnabled_forSegment(preview.is_some(), Mode::Preview as isize);
+        let markdown_view = markdown_view(mtm, scroll.frame());
+        fill(&reader, &markdown_view, HEADER_HEIGHT, FOOTER_HEIGHT);
+        markdown_view.setHidden(true);
 
         let status = NSTextField::labelWithString(ns_string!(""), mtm);
         status.setFont(Some(&NSFont::systemFontOfSize(12.0)));
@@ -141,6 +146,7 @@ impl ReaderWindow {
             scroll,
             text,
             preview,
+            markdown_view,
             status,
             pager,
             page_input,
@@ -170,24 +176,41 @@ impl ReaderWindow {
         let decoded = file
             .encoding
             .and_then(|encoding| encoding.decode(&file.page));
+        let can_preview = self.preview.is_some() || file.markdown.is_some();
         let mode = match requested {
-            Mode::Preview if self.preview.is_none() => Mode::Hex,
+            Mode::Preview if !can_preview => Mode::Hex,
             Mode::Text if decoded.is_none() => Mode::Hex,
             other => other,
         };
         self.modes
+            .setEnabled_forSegment(can_preview, Mode::Preview as isize);
+        self.modes
             .setEnabled_forSegment(decoded.is_some(), Mode::Text as isize);
         self.modes.setSelectedSegment(mode as isize);
         let show_preview = mode == Mode::Preview;
+        let source = file.markdown.as_deref().filter(|_| show_preview);
+        let show_quick_look = show_preview && source.is_none();
         if let Some(view) = &self.preview {
             // NSURL conforms to QLPreviewItem. Clearing the item also stops media on a mode change.
-            if show_preview || !view.isHidden() {
+            if show_quick_look || !view.isHidden() {
                 unsafe {
-                    view.setPreviewItem(show_preview.then(|| ProtocolObject::from_ref(&*file.url)))
+                    view.setPreviewItem(
+                        show_quick_look.then(|| ProtocolObject::from_ref(&*file.url)),
+                    )
                 };
             }
-            view.setHidden(!show_preview);
+            view.setHidden(!show_quick_look);
         }
+        if source.is_some() || !self.markdown_view.isHidden() {
+            let html = source.map(markdown::render_html).unwrap_or_default();
+            // Relative links and images resolve against the markdown file's folder.
+            let base = source.and(file.url.URLByDeletingLastPathComponent());
+            unsafe {
+                self.markdown_view
+                    .loadHTMLString_baseURL(&NSString::from_str(&html), base.as_deref())
+            };
+        }
+        self.markdown_view.setHidden(source.is_none());
         self.scroll.setHidden(show_preview);
         if !show_preview {
             let (content, font) = if mode == Mode::Text {
@@ -208,6 +231,7 @@ impl ReaderWindow {
         let size = format!("{}바이트", file.byte_len());
         let status = match (file.byte_len(), mode, file.encoding) {
             (0, _, _) => format!("빈 파일 · {size}"),
+            _ if source.is_some() => format!("마크다운 · {size}"),
             (_, Mode::Text, Some(encoding)) => format!("{} · {size}", encoding.label()),
             (_, Mode::Hex, _) if requested == Mode::Text => {
                 format!("이 페이지는 16진수로 표시합니다 · {size}")
@@ -226,6 +250,17 @@ impl ReaderWindow {
     pub fn set_page_number(&self, number: u64) {
         self.page_input
             .setStringValue(&NSString::from_str(&number.to_string()));
+    }
+}
+
+fn markdown_view(mtm: MainThreadMarker, frame: NSRect) -> Retained<WKWebView> {
+    // Plain WebKit objects created on the main thread; scripts in documents never run.
+    unsafe {
+        let page = WKWebpagePreferences::new(mtm);
+        page.setAllowsContentJavaScript(false);
+        let configuration = WKWebViewConfiguration::new(mtm);
+        configuration.setDefaultWebpagePreferences(Some(&page));
+        WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &configuration)
     }
 }
 

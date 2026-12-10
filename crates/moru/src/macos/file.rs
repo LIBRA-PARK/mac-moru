@@ -1,6 +1,7 @@
+use super::markdown;
 use moru_reader::{Document, Encoding, Page, PAGE_BYTES};
 use objc2::rc::Retained;
-use objc2_foundation::NSURL;
+use objc2_foundation::{ns_string, NSURL};
 use objc2_uniform_type_identifiers::{
     UTType, UTTypeAudiovisualContent, UTTypeCompositeContent, UTTypeImage, UTTypeRTF,
 };
@@ -19,6 +20,8 @@ pub(super) struct OpenFile {
     document: Document,
     pub page: Page,
     pub encoding: Option<Encoding>,
+    /// Whole-file source, present only for markdown files that can be rendered.
+    pub markdown: Option<String>,
 }
 
 impl OpenFile {
@@ -29,11 +32,15 @@ impl OpenFile {
         let mut document = Document::open(&path)?;
         let page = document.read_page(0)?;
         let encoding = Encoding::detect(&page);
+        let markdown = is_markdown(&url)
+            .then(|| markdown::read_source(&path))
+            .flatten();
         Ok(Self {
             url,
             document,
             page,
             encoding,
+            markdown,
         })
     }
 
@@ -75,6 +82,18 @@ impl OpenFile {
     }
 }
 
+fn is_markdown(url: &NSURL) -> bool {
+    let Some(ext) = url.pathExtension() else {
+        return false;
+    };
+    if matches!(ext.to_string().to_lowercase().as_str(), "md" | "markdown") {
+        return true;
+    }
+    let markdown = UTType::typeWithIdentifier(ns_string!("net.daringfireball.markdown"));
+    let file_type = UTType::typeWithFilenameExtension(&ext);
+    matches!((file_type, markdown), (Some(t), Some(m)) if t.conformsToType(&m))
+}
+
 fn prefers_preview(file_type: &UTType) -> bool {
     // These framework constants are available from the app's minimum target, macOS 11.
     let preview_types = unsafe {
@@ -88,4 +107,22 @@ fn prefers_preview(file_type: &UTType) -> bool {
     preview_types
         .iter()
         .any(|parent| file_type.conformsToType(parent))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_markdown;
+    use objc2_foundation::{NSString, NSURL};
+
+    fn url(path: &str) -> objc2::rc::Retained<NSURL> {
+        NSURL::fileURLWithPath(&NSString::from_str(path))
+    }
+
+    #[test]
+    fn recognizes_markdown_extensions() {
+        assert!(is_markdown(&url("/tmp/README.md")));
+        assert!(is_markdown(&url("/tmp/notes.MARKDOWN")));
+        assert!(!is_markdown(&url("/tmp/notes.txt")));
+        assert!(!is_markdown(&url("/tmp/md")));
+    }
 }
