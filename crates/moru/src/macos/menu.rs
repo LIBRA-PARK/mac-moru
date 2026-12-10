@@ -1,3 +1,4 @@
+use super::strings::strings;
 use super::Delegate;
 use objc2::rc::Retained;
 use objc2::{sel, MainThreadOnly};
@@ -17,33 +18,34 @@ pub(super) fn install(app: &NSApplication, delegate: &Delegate) {
     };
 
     let application = submenu(ns_string!("Moru"));
-    let file = submenu(ns_string!("파일"));
-    let edit = submenu(ns_string!("편집"));
+    let s = strings();
+    let file = submenu(&NSString::from_str(s.file_menu));
+    let edit = submenu(&NSString::from_str(s.edit_menu));
     // Each selector is a single-sender AppKit action. Standard commands use the responder chain.
     unsafe {
         application.addItemWithTitle_action_keyEquivalent(
-            ns_string!("Moru 종료"),
+            &NSString::from_str(s.quit),
             Some(sel!(terminate:)),
             ns_string!("q"),
         );
         let open = file.addItemWithTitle_action_keyEquivalent(
-            ns_string!("파일 열기…"),
+            &NSString::from_str(s.open_file),
             Some(sel!(openDocument:)),
             ns_string!("o"),
         );
         open.setTarget(Some(delegate));
         file.addItemWithTitle_action_keyEquivalent(
-            ns_string!("창 닫기"),
+            &NSString::from_str(s.close_window),
             Some(sel!(performClose:)),
             ns_string!("w"),
         );
         edit.addItemWithTitle_action_keyEquivalent(
-            ns_string!("복사"),
+            &NSString::from_str(s.copy),
             Some(sel!(copy:)),
             ns_string!("c"),
         );
         edit.addItemWithTitle_action_keyEquivalent(
-            ns_string!("모두 선택"),
+            &NSString::from_str(s.select_all),
             Some(sel!(selectAll:)),
             ns_string!("a"),
         );

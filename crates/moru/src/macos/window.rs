@@ -1,5 +1,6 @@
 use super::file::{Mode, OpenFile};
 use super::markdown;
+use super::strings::strings;
 use super::Delegate;
 use moru_reader::format_hex;
 use objc2::rc::Retained;
@@ -67,10 +68,11 @@ impl ReaderWindow {
         fill(&root, &reader, 0.0, 0.0);
         reader.setHidden(true);
 
-        let open = button(delegate, "파일 열기…", sel!(openDocument:));
+        let open = button(delegate, strings().open_file, sel!(openDocument:));
         let modes = NSSegmentedControl::new(mtm);
         modes.setSegmentCount(3);
-        for (i, title) in ["미리보기", "텍스트", "16진수"].iter().enumerate() {
+        let s = strings();
+        for (i, title) in [s.mode_preview, s.mode_text, s.mode_hex].iter().enumerate() {
             modes.setLabel_forSegment(&NSString::from_str(title), i as isize);
         }
         // Delegate implements changeMode: with the single sender argument.
@@ -116,12 +118,10 @@ impl ReaderWindow {
         let status = NSTextField::labelWithString(ns_string!(""), mtm);
         status.setFont(Some(&NSFont::systemFontOfSize(12.0)));
         status.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        let previous = button(delegate, "이전", sel!(previousPage:));
-        let next = button(delegate, "다음", sel!(nextPage:));
+        let previous = button(delegate, s.previous, sel!(previousPage:));
+        let next = button(delegate, s.next, sel!(nextPage:));
         let page_input = NSTextField::textFieldWithString(ns_string!("1"), mtm);
-        page_input.setToolTip(Some(ns_string!(
-            "페이지 번호를 입력한 뒤 Return을 누르세요."
-        )));
+        page_input.setToolTip(Some(&NSString::from_str(s.page_hint)));
         page_input
             .widthAnchor()
             .constraintEqualToConstant(66.0)
@@ -240,13 +240,14 @@ impl ReaderWindow {
             self.text.scrollRangeToVisible(NSRange::new(0, 0));
         }
 
-        let size = format!("{}바이트", file.byte_len());
+        let s = strings();
+        let size = (s.bytes)(file.byte_len());
         let status = match (file.byte_len(), mode, file.encoding) {
-            (0, _, _) => format!("빈 파일 · {size}"),
-            _ if source.is_some() => format!("마크다운 · {size}"),
+            (0, _, _) => format!("{} · {size}", s.empty_file),
+            _ if source.is_some() => format!("{} · {size}", s.markdown),
             (_, Mode::Text, Some(encoding)) => format!("{} · {size}", encoding.label()),
             (_, Mode::Hex, _) if requested == Mode::Text => {
-                format!("이 페이지는 16진수로 표시합니다 · {size}")
+                format!("{} · {size}", s.hex_page)
             }
             _ => size,
         };
@@ -310,9 +311,9 @@ fn welcome_view(delegate: &Delegate, root: &NSView) -> Retained<NSStackView> {
     icon.heightAnchor()
         .constraintEqualToConstant(54.0)
         .setActive(true);
-    let prompt = NSTextField::labelWithString(ns_string!("읽을 파일을 선택하세요"), mtm);
+    let prompt = NSTextField::labelWithString(&NSString::from_str(strings().choose_file), mtm);
     prompt.setFont(Some(&NSFont::systemFontOfSize_weight(19.0, 0.23)));
-    let open = button(delegate, "파일 열기…", sel!(openDocument:));
+    let open = button(delegate, strings().open_file, sel!(openDocument:));
     open.setKeyEquivalent(ns_string!("\r"));
     let stack = NSStackView::stackViewWithViews(
         &NSArray::<NSView>::from_slice(&[&icon, &prompt, &open]),

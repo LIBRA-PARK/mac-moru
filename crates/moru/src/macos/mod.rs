@@ -1,10 +1,12 @@
 mod file;
 mod markdown;
 mod menu;
+mod strings;
 mod window;
 
 use self::file::{Mode, OpenFile};
 use self::markdown::Navigation;
+use self::strings::{error_text, strings};
 use self::window::ReaderWindow;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -15,7 +17,7 @@ use objc2_app_kit::{
     NSModalResponseOK, NSOpenPanel,
 };
 use objc2_foundation::{
-    ns_string, MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSString, NSURL,
+    MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSString, NSURL,
 };
 use objc2_web_kit::{
     WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType, WKWebView,
@@ -165,7 +167,10 @@ impl Delegate {
                 true
             }
             Err(err) => {
-                self.alert(&format!("‘{name}’ 파일을 열 수 없습니다"), &err.to_string());
+                self.alert(
+                    &(strings().cannot_open)(&name.to_string()),
+                    &error_text(&err),
+                );
                 false
             }
         }
@@ -177,19 +182,16 @@ impl Delegate {
         let Some(file) = current.as_mut() else { return };
         let result = match number(file) {
             Some(n) if (1..=file.page_count()).contains(&n) => {
-                file.go_to(n).map_err(|e| e.to_string())
+                file.go_to(n).map_err(|e| error_text(&e))
             }
-            _ => Err(format!(
-                "1에서 {} 사이의 페이지 번호를 입력하세요.",
-                file.page_count()
-            )),
+            _ => Err((strings().page_range)(file.page_count())),
         };
         match result {
             Ok(()) => ui.display(file, ui.mode()),
             Err(message) => {
                 ui.set_page_number(file.page_number());
                 drop(current);
-                self.alert("페이지를 열 수 없습니다", &message);
+                self.alert(strings().cannot_open_page, &message);
             }
         }
     }
@@ -198,7 +200,7 @@ impl Delegate {
         let alert = NSAlert::new(self.mtm());
         alert.setMessageText(&NSString::from_str(title));
         alert.setInformativeText(&NSString::from_str(message));
-        alert.addButtonWithTitle(ns_string!("확인"));
+        alert.addButtonWithTitle(&NSString::from_str(strings().ok));
         alert.runModal();
     }
 }

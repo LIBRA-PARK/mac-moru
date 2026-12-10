@@ -1,4 +1,5 @@
 use super::markdown;
+use super::strings::strings;
 use moru_reader::{Document, Encoding, Page, PAGE_BYTES};
 use objc2::rc::Retained;
 use objc2_foundation::{ns_string, NSURL};
@@ -27,7 +28,7 @@ pub(super) struct OpenFile {
 impl OpenFile {
     pub fn open(url: Retained<NSURL>) -> io::Result<Self> {
         let path = url.to_file_path().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "로컬 파일 경로가 필요합니다.")
+            io::Error::new(io::ErrorKind::InvalidInput, strings().local_path_required)
         })?;
         let mut document = Document::open(&path)?;
         let page = document.read_page(0)?;
@@ -72,10 +73,7 @@ impl OpenFile {
 
     pub fn go_to(&mut self, number: u64) -> io::Result<()> {
         let index = number.checked_sub(1).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "페이지 번호는 1부터 시작합니다.",
-            )
+            io::Error::new(io::ErrorKind::InvalidInput, strings().page_starts_at_one)
         })?;
         self.page = self.document.read_page(index)?;
         Ok(())
