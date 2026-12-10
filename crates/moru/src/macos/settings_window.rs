@@ -13,7 +13,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSEdgeInsets, NSRect, NSSize, NSString};
 
-/// Width shared by every pane, so switching tabs only changes the window's height.
+/// Width shared by every pane.
 const PANE_WIDTH: f64 = 500.0;
 /// Label column width shared by every pane, so the colons line up across tabs.
 const LABEL_WIDTH: f64 = 180.0;
@@ -155,12 +155,23 @@ impl SettingsWindow {
             ],
         );
 
+        let panes = [
+            (pane(mtm, &general), s.general, "gearshape"),
+            (pane(mtm, &text), s.mode_text, "textformat.size"),
+            (pane(mtm, &markdown), s.markdown, "doc.richtext"),
+            (pane(mtm, &ssh), "SSH", "terminal"),
+        ];
+        // 탭을 바꿔도 창 크기가 따라가지 않으므로, 가장 높은 탭에 모두 맞춥니다.
+        let height = panes
+            .iter()
+            .map(|(pane, ..)| pane.fittingSize().height)
+            .fold(0.0, f64::max);
         let tabs = NSTabViewController::new(mtm);
         tabs.setTabStyle(NSTabViewControllerTabStyle::Toolbar);
-        tabs.addTabViewItem(&tab(mtm, &general, s.general, "gearshape"));
-        tabs.addTabViewItem(&tab(mtm, &text, s.mode_text, "textformat.size"));
-        tabs.addTabViewItem(&tab(mtm, &markdown, s.markdown, "doc.richtext"));
-        tabs.addTabViewItem(&tab(mtm, &ssh, "SSH", "terminal"));
+        for (pane, title, symbol) in &panes {
+            let size = NSSize::new(PANE_WIDTH, height);
+            tabs.addTabViewItem(&tab(mtm, pane, size, title, symbol));
+        }
 
         // Retained by this struct and reused after close.
         let window = NSWindow::windowWithContentViewController(&tabs);
@@ -237,12 +248,7 @@ fn form(mtm: MainThreadMarker, rows: &[[&NSView; 2]]) -> Retained<NSGridView> {
     grid
 }
 
-fn tab(
-    mtm: MainThreadMarker,
-    form: &NSGridView,
-    title: &str,
-    symbol: &str,
-) -> Retained<NSTabViewItem> {
+fn pane(mtm: MainThreadMarker, form: &NSGridView) -> Retained<NSStackView> {
     let pane = NSStackView::stackViewWithViews(&NSArray::<NSView>::from_slice(&[form]), mtm);
     pane.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
     pane.setAlignment(NSLayoutAttribute::Leading);
@@ -252,10 +258,19 @@ fn tab(
         bottom: 24.0,
         right: 30.0,
     });
-    let size = NSSize::new(PANE_WIDTH, pane.fittingSize().height);
+    pane
+}
+
+fn tab(
+    mtm: MainThreadMarker,
+    pane: &NSStackView,
+    size: NSSize,
+    title: &str,
+    symbol: &str,
+) -> Retained<NSTabViewItem> {
     pane.setFrameSize(size);
     let controller = NSViewController::new(mtm);
-    controller.setView(&pane);
+    controller.setView(pane);
     controller.setPreferredContentSize(size);
     // The tab view controller shows the selected pane's title as the window title.
     controller.setTitle(Some(&NSString::from_str(title)));
