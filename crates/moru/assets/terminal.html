@@ -53,20 +53,24 @@
     resizing = setTimeout(() => { if (host.clientWidth && host.clientHeight) fit.fit(); }, 80);
   }).observe(host);
 
-  // WebKit의 한글 입력기는 조합 이벤트 없이 글자를 넣고 바꿉니다.
-  // xterm.js에 맡기면 낱자가 겹쳐 전송되므로, 바뀐 글자는 지우고 다시 보냅니다.
-  let fromInputMethod = false;
-  term.attachCustomKeyEventHandler((event) => {
-    if (event.type === 'keydown') fromInputMethod = event.keyCode === 229;
-    return event.keyCode !== 229;
-  });
-  term.textarea.addEventListener('input', (event) => {
-    if (!fromInputMethod || event.isComposing) return;
+  // WebKit의 한글 입력기는 조합 이벤트 없이 글자를 넣고 바꾸며, input이 keydown보다 먼저 옵니다.
+  // xterm.js도 같은 input을 받으면 글자가 두 번 전송되므로, 앞 단계에서 가로채 여기서만 보냅니다.
+  // 영문과 공백은 xterm.js가 keypress에서 이미 보내고 input이 뒤따라오므로 버립니다.
+  let pressed = false;
+  term.attachCustomKeyEventHandler((event) => event.keyCode !== 229);
+  host.addEventListener('keydown', () => { pressed = false; }, true);
+  host.addEventListener('keypress', () => { pressed = true; }, true);
+  host.addEventListener('input', (event) => {
+    const sent = pressed;
+    pressed = false;
+    if (event.isComposing) return;
+    const replacing = event.inputType === 'insertReplacementText';
+    if (!replacing && event.inputType !== 'insertText') return;
     const text = event.data ?? event.dataTransfer?.getData('text/plain');
     if (!text) return;
-    if (event.inputType === 'insertText') send('i' + text);
-    else if (event.inputType === 'insertReplacementText') send('i\x7f' + text);
-  });
+    event.stopPropagation();
+    if (!sent) send((replacing ? 'i\x7f' : 'i') + text);
+  }, true);
 
   window.moruWrite = (base64) => {
     term.write(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)));
