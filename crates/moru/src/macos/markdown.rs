@@ -36,18 +36,25 @@ pub(super) enum Navigation {
     Block,
 }
 
-/// What to do with a navigation in the rendered document. Documents are untrusted, so
-/// clicks only reach web and mail links or Moru itself, and the page never replaces itself.
-pub(super) fn navigation(clicked: bool, target: &str, document: &str) -> Navigation {
+/// What to do with a navigation in the rendered document, loaded from `document` (the
+/// file's folder) for the markdown `file`. Documents are untrusted, so clicks only reach web
+/// and mail links or Moru itself, and the page never replaces itself.
+pub(super) fn navigation(clicked: bool, target: &str, document: &str, file: &str) -> Navigation {
+    let (path, fragment) = match target.split_once('#') {
+        Some((path, _)) => (path, true),
+        None => (target, false),
+    };
     let scheme = target
         .split(':')
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let same_document = target.split('#').next() == document.split('#').next();
     match (clicked, scheme.as_str()) {
-        _ if same_document => Navigation::Stay,
         (false, "about") => Navigation::Stay,
+        (false, _) if target == document => Navigation::Stay,
+        (true, _) if path == document && fragment => Navigation::Stay,
+        // Headings have no ids, and loading the file's own URL would replace the rendering.
+        (true, _) if path == document || path == file => Navigation::Block,
         (true, "http" | "https" | "mailto") => Navigation::OpenInBrowser,
         (true, "file") => Navigation::OpenInMoru,
         _ => Navigation::Block,
@@ -109,46 +116,40 @@ mod tests {
     }
 
     const DOC: &str = "file:///a/b/";
+    const FILE: &str = "file:///a/b/README.md";
+
+    fn nav(clicked: bool, target: &str) -> Navigation {
+        navigation(clicked, target, DOC, FILE)
+    }
 
     #[test]
     fn clicked_links_open_only_safe_targets() {
-        assert_eq!(navigation(true, "file:///a/b/#sec", DOC), Navigation::Stay);
+        assert_eq!(nav(true, "file:///a/b/#sec"), Navigation::Stay);
+        assert_eq!(nav(true, "https://example.com/"), Navigation::OpenInBrowser);
+        assert_eq!(nav(true, "HTTP://example.com/"), Navigation::OpenInBrowser);
+        assert_eq!(nav(true, "mailto:a@b.c"), Navigation::OpenInBrowser);
+        assert_eq!(nav(true, "file:///a/b/other.md"), Navigation::OpenInMoru);
         assert_eq!(
-            navigation(true, "https://example.com/", DOC),
-            Navigation::OpenInBrowser
-        );
-        assert_eq!(
-            navigation(true, "HTTP://example.com/", DOC),
-            Navigation::OpenInBrowser
-        );
-        assert_eq!(
-            navigation(true, "mailto:a@b.c", DOC),
-            Navigation::OpenInBrowser
-        );
-        assert_eq!(
-            navigation(true, "file:///a/b/other.md", DOC),
+            nav(true, "file:///a/b/setup.command"),
             Navigation::OpenInMoru
         );
-        assert_eq!(
-            navigation(true, "file:///a/b/setup.command", DOC),
-            Navigation::OpenInMoru
-        );
-        assert_eq!(navigation(true, "smb://host/share", DOC), Navigation::Block);
-        assert_eq!(navigation(true, "x-custom:run", DOC), Navigation::Block);
+        assert_eq!(nav(true, "smb://host/share"), Navigation::Block);
+        assert_eq!(nav(true, "x-custom:run"), Navigation::Block);
+    }
+
+    #[test]
+    fn links_to_the_page_itself_do_not_replace_it() {
+        assert_eq!(nav(true, "file:///a/b/"), Navigation::Block);
+        assert_eq!(nav(true, "file:///a/b/README.md"), Navigation::Block);
+        assert_eq!(nav(true, "file:///a/b/README.md#usage"), Navigation::Block);
     }
 
     #[test]
     fn page_cannot_navigate_itself_away() {
-        assert_eq!(navigation(false, DOC, DOC), Navigation::Stay);
-        assert_eq!(navigation(false, "about:blank", DOC), Navigation::Stay);
-        assert_eq!(
-            navigation(false, "https://example.com/", DOC),
-            Navigation::Block
-        );
-        assert_eq!(
-            navigation(false, "file:///etc/other.html", DOC),
-            Navigation::Block
-        );
+        assert_eq!(nav(false, DOC), Navigation::Stay);
+        assert_eq!(nav(false, "about:blank"), Navigation::Stay);
+        assert_eq!(nav(false, "https://example.com/"), Navigation::Block);
+        assert_eq!(nav(false, "file:///etc/other.html"), Navigation::Block);
     }
 
     #[test]

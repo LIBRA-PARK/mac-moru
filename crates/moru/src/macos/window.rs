@@ -29,8 +29,8 @@ pub(super) struct ReaderWindow {
     text: Retained<NSTextView>,
     preview: Option<Retained<QLPreviewView>>,
     markdown_view: Retained<WKWebView>,
-    /// URL of the document last loaded into `markdown_view`, for its navigation policy.
-    markdown_document: RefCell<String>,
+    /// Base URL and markdown file URL last loaded into `markdown_view`, for its navigation policy.
+    markdown_document: RefCell<(String, String)>,
     status: Retained<NSTextField>,
     pager: Retained<NSStackView>,
     pub page_input: Retained<NSTextField>,
@@ -152,7 +152,7 @@ impl ReaderWindow {
             text,
             preview,
             markdown_view,
-            markdown_document: RefCell::new(String::new()),
+            markdown_document: RefCell::default(),
             status,
             pager,
             page_input,
@@ -211,10 +211,12 @@ impl ReaderWindow {
             let html = source.map(markdown::render_html).unwrap_or_default();
             // Relative links and images resolve against the markdown file's folder.
             let base = source.and(file.url.URLByDeletingLastPathComponent());
-            *self.markdown_document.borrow_mut() = base
-                .as_deref()
-                .and_then(|url| url.absoluteString())
-                .map_or_else(|| "about:blank".to_owned(), |url| url.to_string());
+            let text = |url: Option<Retained<NSString>>| url.map(|u| u.to_string());
+            *self.markdown_document.borrow_mut() = (
+                text(base.as_deref().and_then(|url| url.absoluteString()))
+                    .unwrap_or_else(|| "about:blank".to_owned()),
+                text(file.url.absoluteString()).unwrap_or_default(),
+            );
             unsafe {
                 self.markdown_view
                     .loadHTMLString_baseURL(&NSString::from_str(&html), base.as_deref())
@@ -257,7 +259,7 @@ impl ReaderWindow {
         self.next.setEnabled(file.page_number() < file.page_count());
     }
 
-    pub fn markdown_document(&self) -> String {
+    pub fn markdown_document(&self) -> (String, String) {
         self.markdown_document.borrow().clone()
     }
 

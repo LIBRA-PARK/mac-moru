@@ -3,7 +3,7 @@ mod markdown;
 mod menu;
 mod window;
 
-use self::file::OpenFile;
+use self::file::{Mode, OpenFile};
 use self::markdown::Navigation;
 use self::window::ReaderWindow;
 use objc2::rc::{autoreleasepool, Retained};
@@ -78,7 +78,8 @@ define_class!(
                 return;
             };
             let target = url.absoluteString().unwrap_or_default().to_string();
-            let policy = markdown::navigation(clicked, &target, &self.ui().markdown_document());
+            let (document, file) = self.ui().markdown_document();
+            let policy = markdown::navigation(clicked, &target, &document, &file);
             let allow = policy == Navigation::Stay;
             decision.call((if allow {
                 WKNavigationActionPolicy::Allow
@@ -90,7 +91,14 @@ define_class!(
                     NSWorkspace::sharedWorkspace().openURL(&url);
                 }
                 Navigation::OpenInMoru => {
-                    self.open(url);
+                    // Following a link from a rendered page keeps linked markdown rendered.
+                    if self.open(url) {
+                        if let Some(file) = self.ivars().file.borrow().as_ref() {
+                            if file.markdown.is_some() {
+                                self.ui().display(file, Mode::Preview);
+                            }
+                        }
+                    }
                 }
                 Navigation::Stay | Navigation::Block => {}
             }
