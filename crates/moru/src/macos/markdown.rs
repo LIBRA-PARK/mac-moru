@@ -21,10 +21,11 @@ pub(super) fn render_html(source: &str, allow_remote_images: bool) -> String {
         Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
     let mut body = String::new();
     html::push_html(&mut body, Parser::new_ext(source, options));
+    // No 'self': WebKit lets it match remote images in a document loaded from a file URL.
     let remote = if allow_remote_images { " https:" } else { "" };
     format!(
         "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">\
-         <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' file: data:{remote}; style-src 'unsafe-inline'; form-action 'none'\">\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src file: data:{remote}; style-src 'unsafe-inline'; form-action 'none'\">\
          <style>{STYLE}</style></head><body>\n{body}</body></html>\n"
     )
 }
@@ -168,16 +169,15 @@ mod tests {
 
     #[test]
     fn remote_images_can_be_turned_off() {
-        assert!(render_html("x", true).contains("img-src 'self' file: data: https:;"));
-        assert!(render_html("x", false).contains("img-src 'self' file: data:;"));
+        assert!(render_html("x", true).contains("img-src file: data: https:;"));
+        assert!(render_html("x", false).contains("img-src file: data:;"));
     }
 
     #[test]
     fn csp_allows_only_inline_styles_and_local_or_https_images() {
         let html = render_html("x", true);
-        assert!(html.contains(
-            "default-src 'none'; img-src 'self' file: data: https:; style-src 'unsafe-inline'"
-        ));
+        assert!(html
+            .contains("default-src 'none'; img-src file: data: https:; style-src 'unsafe-inline'"));
     }
 
     #[test]
