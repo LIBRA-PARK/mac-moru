@@ -2,8 +2,8 @@
 mod macos;
 
 #[cfg(target_os = "macos")]
-fn main() {
-    macos::run();
+fn main() -> std::process::ExitCode {
+    macos::run()
 }
 
 #[cfg(not(target_os = "macos"))]

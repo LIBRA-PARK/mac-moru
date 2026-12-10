@@ -1,9 +1,16 @@
+mod askpass;
 mod file;
 mod markdown;
 mod menu;
 mod settings;
 mod settings_window;
+#[allow(dead_code)] // 접속 목록 화면에서 사용합니다.
+mod ssh;
+#[allow(dead_code)] // 접속 목록 화면에서 사용합니다.
+mod ssh_store;
 mod strings;
+#[allow(dead_code)] // 접속 목록 화면에서 사용합니다.
+mod terminal;
 mod window;
 
 use self::file::{Mode, OpenFile};
@@ -26,6 +33,7 @@ use objc2_web_kit::{
     WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType, WKWebView,
 };
 use std::cell::{OnceCell, RefCell};
+use std::process::ExitCode;
 
 #[derive(Default)]
 struct State {
@@ -244,7 +252,12 @@ impl Delegate {
     }
 }
 
-pub(super) fn run() {
+pub(super) fn run() -> ExitCode {
+    // ssh가 비밀번호를 물으려고 부른 실행이면 창 없이 답하고 끝냅니다.
+    // 잘린 경로는 UTF-8이 아닐 수 있습니다.
+    if let (Ok(id), Some(prompt)) = (std::env::var(ssh::ASKPASS_ID), std::env::args_os().nth(1)) {
+        return autoreleasepool(|_| askpass::run(&id, &prompt.to_string_lossy()));
+    }
     let mtm = MainThreadMarker::new().expect("AppKit requires the main thread");
     autoreleasepool(|_| {
         let app = NSApplication::sharedApplication(mtm);
@@ -260,4 +273,5 @@ pub(super) fn run() {
         menu::install(&app, &delegate);
         app.run();
     });
+    ExitCode::SUCCESS
 }
