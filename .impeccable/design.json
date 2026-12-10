@@ -1,0 +1,370 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-10T00:00:00Z",
+  "title": "Design System: Moru",
+  "extensions": {
+    "colorMeta": {
+      "indigo-segment": {
+        "role": "primary",
+        "displayName": "쪽빛 Indigo, Segment (light)",
+        "canonical": "oklch(41.6% 0.089 261)",
+        "tonalRamp": [
+          "#040B19",
+          "#17253D",
+          "#2E4265",
+          "#46618F",
+          "#6683B3",
+          "#8EA6CF",
+          "#B7CAEA",
+          "#E2EFFF"
+        ]
+      },
+      "indigo-segment-dark": {
+        "role": "primary",
+        "displayName": "쪽빛 Indigo, Segment (dark)",
+        "canonical": "oklch(52.3% 0.105 264)",
+        "tonalRamp": [
+          "#040A1C",
+          "#162441",
+          "#2C416B",
+          "#456097",
+          "#6581BC",
+          "#8CA5D6",
+          "#B6CAF0",
+          "#E1EFFF"
+        ]
+      },
+      "indigo": {
+        "role": "primary",
+        "displayName": "쪽빛 Indigo (light)",
+        "canonical": "oklch(41.6% 0.089 261)",
+        "tonalRamp": [
+          "#040B19",
+          "#17253D",
+          "#2E4265",
+          "#46618F",
+          "#6683B3",
+          "#8EA6CF",
+          "#B7CAEA",
+          "#E2EFFF"
+        ]
+      },
+      "indigo-dark": {
+        "role": "primary",
+        "displayName": "쪽빛 Indigo (dark)",
+        "canonical": "oklch(64.9% 0.103 263)",
+        "tonalRamp": [
+          "#040A1B",
+          "#162441",
+          "#2C416A",
+          "#446097",
+          "#6482BB",
+          "#8CA5D5",
+          "#B6CAF0",
+          "#E1EFFF"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "oklch(97.3% 0.005 95)",
+        "tonalRamp": [
+          "#0B0B0A",
+          "#252523",
+          "#434240",
+          "#62615E",
+          "#83827F",
+          "#A6A5A2",
+          "#CAC9C7",
+          "#EFEEED"
+        ]
+      },
+      "paper-dark": {
+        "role": "neutral",
+        "displayName": "Lacquer Paper",
+        "canonical": "oklch(20.1% 0.003 68)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#252524",
+          "#434241",
+          "#626160",
+          "#838281",
+          "#A6A5A4",
+          "#CAC9C8",
+          "#EFEEEE"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "oklch(22.3% 0.002 68)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#252524",
+          "#434241",
+          "#626160",
+          "#838281",
+          "#A6A5A4",
+          "#CAC9C8",
+          "#EFEEEE"
+        ]
+      },
+      "ink-dark": {
+        "role": "neutral",
+        "displayName": "Ink (dark)",
+        "canonical": "oklch(93.5% 0.007 81)",
+        "tonalRamp": [
+          "#0C0B0A",
+          "#262523",
+          "#43423F",
+          "#63615D",
+          "#84827E",
+          "#A7A5A1",
+          "#CAC9C6",
+          "#EFEEEC"
+        ]
+      },
+      "lattice": {
+        "role": "neutral",
+        "displayName": "Lattice Brown",
+        "canonical": "oklch(44.7% 0.023 62)",
+        "tonalRamp": [
+          "#0E0A08",
+          "#2A241F",
+          "#494039",
+          "#6A5F56",
+          "#8C8076",
+          "#ADA39B",
+          "#CFC7C1",
+          "#F3EDE9"
+        ]
+      },
+      "lattice-dark": {
+        "role": "neutral",
+        "displayName": "Lattice Brown (dark)",
+        "canonical": "oklch(69.3% 0.022 67)",
+        "tonalRamp": [
+          "#0E0B08",
+          "#29241F",
+          "#484039",
+          "#695F55",
+          "#8B8076",
+          "#ACA39A",
+          "#CFC8C1",
+          "#F2EDE9"
+        ]
+      },
+      "well": {
+        "role": "neutral",
+        "displayName": "Well",
+        "canonical": "oklch(94.5% 0.007 97)",
+        "tonalRamp": [
+          "#0B0B0A",
+          "#252523",
+          "#43423F",
+          "#62615D",
+          "#83827E",
+          "#A6A5A2",
+          "#CAC9C6",
+          "#EFEEEC"
+        ]
+      },
+      "well-dark": {
+        "role": "neutral",
+        "displayName": "Well (dark)",
+        "canonical": "oklch(24.5% 0.005 68)",
+        "tonalRamp": [
+          "#0C0B0A",
+          "#262524",
+          "#434240",
+          "#63615F",
+          "#84827F",
+          "#A6A5A3",
+          "#CAC9C7",
+          "#EFEEED"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Lattice Rule",
+        "canonical": "rgba(94, 82, 72, 0.22)",
+        "tonalRamp": [
+          "#0E0A08",
+          "#2A241F",
+          "#494039",
+          "#6A5F56",
+          "#8C8076",
+          "#ADA39B",
+          "#CFC7C1",
+          "#F3EDE9"
+        ]
+      },
+      "rule-dark": {
+        "role": "neutral",
+        "displayName": "Lattice Rule (dark)",
+        "canonical": "rgba(166, 154, 142, 0.24)",
+        "tonalRamp": [
+          "#0E0B08",
+          "#29241F",
+          "#484039",
+          "#695F55",
+          "#8B8076",
+          "#ACA39A",
+          "#CFC8C1",
+          "#F2EDE9"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "prompt": {
+        "displayName": "Prompt",
+        "purpose": "The empty window's single line."
+      },
+      "status": {
+        "displayName": "Status",
+        "purpose": "Kind or encoding in the footer."
+      },
+      "figures": {
+        "displayName": "Figures",
+        "purpose": "Size, page input and page total; tabular digits."
+      },
+      "hex": {
+        "displayName": "Hex",
+        "purpose": "The hex view."
+      },
+      "reading": {
+        "displayName": "Reading",
+        "purpose": "Rendered Markdown body, max 72ch."
+      },
+      "reading-heading": {
+        "displayName": "Reading Heading",
+        "purpose": "Markdown h1; h2/h3 share the 1.25 line height."
+      },
+      "reading-code": {
+        "displayName": "Reading Code",
+        "purpose": "Inline code and code blocks in Markdown."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "reveal",
+        "value": "160ms ease-out opacity 0→1",
+        "purpose": "File content fades up from behind the paper on open; bars stay still. Instant under Reduce Motion."
+      },
+      {
+        "name": "switch",
+        "value": "120ms opacity cross-fade",
+        "purpose": "View switch between preview, text and hex. Instant under Reduce Motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "min-window",
+        "value": "660x320"
+      },
+      {
+        "name": "default-window",
+        "value": "860x560"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "View Switcher",
+      "kind": "nav",
+      "refersTo": "segment-selected",
+      "description": "Native segmented control; only the selected segment is indigo.",
+      "html": "<div class=\"ds-seg\" role=\"tablist\"><button class=\"ds-seg-item is-on\" aria-selected=\"true\">미리보기</button><button class=\"ds-seg-item\">텍스트</button><button class=\"ds-seg-item\">16진수</button></div>",
+      "css": ".ds-seg{display:inline-flex;background:rgba(0,0,0,.06);border-radius:7px;padding:2px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:13px}.ds-seg-item{border:0;background:none;color:#1C1B1A;padding:3px 12px;border-radius:5px;cursor:default}.ds-seg-item:hover{background:rgba(0,0,0,.05)}.ds-seg-item:focus-visible{outline:2px solid #2F4B7C;outline-offset:1px}.ds-seg-item.is-on{background:#2F4B7C;color:#fff}"
+    },
+    {
+      "name": "Toolbar Icon Button",
+      "kind": "button",
+      "refersTo": "toolbar-icon",
+      "description": "Borderless SF Symbol button tinted secondary label; never accent or indigo.",
+      "html": "<button class=\"ds-icon-btn\" title=\"파일 열기…\" aria-label=\"파일 열기…\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><path d=\"M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2h9A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z\"/></svg></button>",
+      "css": ".ds-icon-btn{border:0;background:none;color:rgba(60,60,67,.6);padding:4px;border-radius:5px;line-height:0}.ds-icon-btn:hover{color:rgba(60,60,67,.85)}.ds-icon-btn:active{color:#1C1B1A}.ds-icon-btn:focus-visible{outline:2px solid rgba(60,60,67,.5);outline-offset:1px}"
+    },
+    {
+      "name": "Footer Status Row",
+      "kind": "custom",
+      "refersTo": "footer-status-row",
+      "description": "32px transparent row with one hairline on top; indigo dot plus kind on the left, size in tabular figures on the right.",
+      "html": "<div class=\"ds-footer\"><span class=\"ds-footer-kind\"><span class=\"ds-dot\"></span>UTF-8</span><span class=\"ds-footer-size\">25,893바이트</span></div>",
+      "css": ".ds-footer{display:flex;justify-content:space-between;align-items:center;height:32px;padding:0 16px;background:#F7F6F2;border-top:1px solid rgba(0,0,0,.1);font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:12px;color:rgba(60,60,67,.6)}.ds-footer-kind{display:inline-flex;align-items:center;gap:7px}.ds-dot{width:6px;height:6px;border-radius:50%;background:#2F4B7C}.ds-footer-size{font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Empty Window",
+      "kind": "custom",
+      "refersTo": "empty-mark",
+      "description": "One lattice mark and one line, centred; nothing else.",
+      "html": "<div class=\"ds-empty\"><svg width=\"54\" height=\"54\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M12 3v18M3 12h18\"/></svg><p>읽을 파일을 선택하세요</p></div>",
+      "css": ".ds-empty{display:flex;flex-direction:column;align-items:center;gap:14px;padding:48px;background:#F7F6F2;color:#5E5248}.ds-empty p{margin:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:15px;color:rgba(60,60,67,.6)}"
+    },
+    {
+      "name": "Markdown Code Block",
+      "kind": "card",
+      "refersTo": "reading-code-block",
+      "description": "Well-filled code with 6px radius on the paper page.",
+      "html": "<pre class=\"ds-pre\"><code>make app\nopen dist/Moru.app</code></pre>",
+      "css": ".ds-pre{margin:0;background:#EEEDE8;border-radius:6px;padding:12px 16px;font:13px ui-monospace,Menlo,monospace;color:#1C1B1A;overflow:auto}"
+    },
+    {
+      "name": "Markdown Link",
+      "kind": "custom",
+      "refersTo": "indigo",
+      "description": "Links inside a rendered document take indigo; chrome never does.",
+      "html": "<p class=\"ds-read\">자세한 내용은 <a href=\"#\" class=\"ds-link\">README</a>를 보세요.</p>",
+      "css": ".ds-read{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:15px;line-height:1.65;color:#1C1B1A;background:#F7F6F2;padding:8px 0}.ds-link{color:#2F4B7C;text-underline-offset:.2em}.ds-link:hover{text-decoration-thickness:2px}.ds-link:focus-visible{outline:2px solid #2F4B7C;outline-offset:2px;border-radius:2px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "창호지 (Paper Window)",
+    "overview": "Moru shows a file the way light shows through 창호지, the paper of a Korean lattice window. The file fills the whole window edge to edge and scrolls under the title bar; the chrome is a thin paper layer over it, not a stack of opaque grey bars around a boxed content area. The window ground is one warm paper tone in light mode and lacquer in dark mode, and the reading surfaces use that same ground, so chrome and content read as one sheet.\n\nEverything else is native AppKit: the system title bar with the file's proxy icon, a native segmented control, SF Symbols, system label colours, system fonts. The voice is quiet and exact. One colour, indigo, carries meaning in the chrome and appears in exactly two places. Lines are hairlines; there are no boxes and no shadows. Motion is short fades only.",
+    "keyCharacteristics": [
+      "Paper ground (`paper`) behind chrome and content alike; follows system light/dark.",
+      "One indigo, in the chrome only on the selected view segment and the footer status dot.",
+      "Two full-width hairlines: under the toolbar and above the footer. Nothing else is boxed.",
+      "Monochrome toolbar icons; numbers in tabular figures; hex in SF Mono.",
+      "The file fades up 160 ms on open, views cross-fade 120 ms, Reduce Motion makes both instant."
+    ],
+    "rules": [
+      {
+        "name": "The Two Places Rule",
+        "body": "In the app chrome, indigo appears only on the selected view segment and the footer status dot. Buttons, icons, hairlines, labels and the pager never take it. Its rarity is what marks \"this is the view you are in\".",
+        "section": "colors"
+      },
+      {
+        "name": "The One Ground Rule",
+        "body": "Chrome and content share `paper`. No surface gets its own fill to separate it from its neighbour; hairlines do that.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Figures Rule",
+        "body": "Every number in the chrome (size, page, page total) is set with monospaced digits so it does not jitter as it changes.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hairline Rule",
+        "body": "Exactly one full-width hairline under the toolbar accessory and one above the footer, both drawn by the app with the system separator box. The toolbar one is drawn by Moru because the system title-bar separator does not show over a title-bar accessory. Do not add boxes, borders or extra rules in the chrome.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep indigo to the selected segment and the footer status dot in the chrome (The Two Places Rule).",
+      "Do use `paper` as the ground for any new view, so content and chrome stay one sheet.",
+      "Do use borderless SF Symbol buttons tinted `secondaryLabelColor` for toolbar actions.",
+      "Do set chrome numbers in monospaced-digit system type; set raw bytes in SF Mono.",
+      "Do fade only: 160 ms reveal, 120 ms view switch, instant under Reduce Motion.",
+      "Do add every UI string to both the Korean and English tables."
+    ],
+    "donts": [
+      "Don't tint toolbar icons, buttons or hairlines indigo or the system accent.",
+      "Don't use a bordered toolbar bezel for icon buttons; it ignores the tint.",
+      "Don't rely on the system title-bar separator under the accessory; it does not show there.",
+      "Don't add shadows, cards or boxed panels; separate with the two hairlines only.",
+      "Don't add a second mark, button or line to the empty window."
+    ]
+  }
+}
