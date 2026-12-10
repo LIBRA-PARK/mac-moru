@@ -23,6 +23,29 @@ open dist/Moru.app
 
 텍스트와 16진수 보기는 한 번에 16 KiB씩 읽습니다. 여러 페이지인 파일은 **이전**, **다음**으로 이동하거나 페이지 번호를 입력하고 Return을 누르세요. 페이지 경계에 걸린 한글과 이모지도 온전히 표시합니다. 디코딩할 수 없는 페이지를 만나면 해당 바이트를 16진수로 보여 줍니다.
 
+## 파일 찾기
+
+**파일 → 파일 찾기…** 또는 **⌘K**로 엽니다. Spotlight처럼 화면 위쪽에 반투명한 검색창이 뜨고, 입력하면 결과가 아래로 펼쳐집니다. 이 Mac의 파일만 찾아서 Moru에서 엽니다. 폴더와 앱은 결과에 나오지 않습니다.
+
+| 입력 | 찾는 방법 |
+| --- | --- |
+| `/` 또는 `~`로 시작 | 경로로 봅니다. 정확한 파일 경로면 그 파일을, 아니면 Finder의 '폴더로 이동'처럼 이름이 입력으로 시작하는 파일과 폴더를 보여 줍니다. 숨김 항목은 `.`을 입력해야 나옵니다. |
+| 그 밖의 입력 | 파일 이름으로 봅니다. Mac의 Spotlight 색인에서 이름에 검색어가 들어간 파일을 찾습니다. 대소문자는 가리지 않습니다. |
+
+이름 검색 결과는 이름 전체(또는 확장자를 뺀 이름)가 같은 파일, 검색어로 시작하는 파일, 검색어가 들어간 파일 순서입니다. 같은 순위에서는 `/System`, `/Library`, `~/Library`, 숨김 폴더 같은 위치를 뒤로 보내고, 얕은 경로를 앞에 둡니다. 결과는 최대 50개이며 앱 번들 안의 파일은 제외합니다.
+
+| 키 | 동작 |
+| --- | --- |
+| ↑ ↓ | 결과 고르기 |
+| Return / 두 번 클릭 | 파일을 Moru에서 열기, 폴더면 그 안으로 들어가기 |
+| ⌘Return | Finder에서 보기 |
+| Tab | 고른 항목의 경로로 입력 채우기 |
+| Esc / 패널 밖 클릭 | 닫기 |
+
+데스크탑, 문서, 다운로드, iCloud Drive는 macOS가 보호하는 폴더라서, Moru가 접근 권한을 받기 전에는 Spotlight가 이 안의 파일을 결과에서 뺍니다. 그래서 실행 후 처음 찾기를 열 때 아직 정하지 않은 폴더마다 macOS가 허용 여부를 묻고, 답한 뒤에 찾기 창이 뜹니다. 허용하지 않은 폴더의 파일은 이름 검색에 나오지 않으며, 나중에 **시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더**에서 바꿀 수 있습니다.
+
+Spotlight 색인을 쓰므로 Spotlight에서 제외한 폴더, 색인되지 않은 외장·네트워크 볼륨, 숨김 폴더 안의 파일은 이름 검색에 나오지 않습니다. 이런 파일은 경로로 찾으세요. SSH 원격 파일은 지원하지 않습니다.
+
 ## 설정
 
 **Moru → 설정…** 또는 **⌘,**로 엽니다. 바꾸는 즉시 저장되며 macOS 사용자 기본값(`app.moru.viewer`)에 보관합니다.
@@ -73,7 +96,7 @@ open dist/Moru.app
 ## 모듈과 확장
 
 - [moru-reader](crates/reader/src/lib.rs)는 Rust 표준 라이브러리만 사용합니다. [document.rs](crates/reader/src/document.rs)가 읽기 전용 파일 핸들과 페이지 범위를 관리하고, [text.rs](crates/reader/src/text.rs)와 [hex.rs](crates/reader/src/hex.rs)가 바이트를 표시할 문자열로 바꿉니다.
-- [moru](crates/moru/src/macos/mod.rs)는 AppKit 이벤트를 처리합니다. [file.rs](crates/moru/src/macos/file.rs)가 열린 문서와 기본 보기 방식을 관리하고, [window.rs](crates/moru/src/macos/window.rs)가 현재 페이지나 Quick Look 미리보기를 표시합니다. [markdown.rs](crates/moru/src/macos/markdown.rs)는 마크다운을 HTML로 바꿔 웹뷰 미리보기에 넘깁니다.
+- [moru](crates/moru/src/macos/mod.rs)는 AppKit 이벤트를 처리합니다. [file.rs](crates/moru/src/macos/file.rs)가 열린 문서와 기본 보기 방식을 관리하고, [window.rs](crates/moru/src/macos/window.rs)가 현재 페이지나 Quick Look 미리보기를 표시합니다. [markdown.rs](crates/moru/src/macos/markdown.rs)는 마크다운을 HTML로 바꿔 웹뷰 미리보기에 넘깁니다. [search.rs](crates/moru/src/macos/search.rs)는 파일 찾기의 입력 해석·순위·경로 자동완성을, [search_panel.rs](crates/moru/src/macos/search_panel.rs)는 찾기 패널과 Spotlight 질의를 맡습니다.
 - SSH는 [ssh.rs](crates/moru/src/macos/ssh.rs)(접속 정보와 명령), [ssh_store.rs](crates/moru/src/macos/ssh_store.rs)(저장), [ssh_window.rs](crates/moru/src/macos/ssh_window.rs)(목록), [ssh_card.rs](crates/moru/src/macos/ssh_card.rs)(카드), [ssh_editor.rs](crates/moru/src/macos/ssh_editor.rs)(편집 시트), [terminal.rs](crates/moru/src/macos/terminal.rs)(외부 터미널 실행), [terminal_pane.rs](crates/moru/src/macos/terminal_pane.rs)(내장 터미널 화면), [pty.rs](crates/moru/src/macos/pty.rs)(가상 터미널), [askpass.rs](crates/moru/src/macos/askpass.rs)(비밀번호 전달)로 나뉩니다.
 - 원격 파일은 [sftp.rs](crates/moru/src/macos/sftp.rs)(명령 실행과 목록 해석)와 [files_sidebar.rs](crates/moru/src/macos/files_sidebar.rs)(사이드바와 상태바)가 담당합니다.
 - 새 포맷을 직접 해석할 때는 `moru-reader`의 `Page::bytes()`를 입력으로 사용하는 디코더를 추가하고 앱에서 해당 보기를 선택하도록 연결합니다. macOS 전용 프레임워크는 데스크톱 크레이트에서만 참조합니다.
