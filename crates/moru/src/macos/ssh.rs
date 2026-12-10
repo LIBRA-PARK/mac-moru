@@ -207,6 +207,14 @@ fn quote(text: &str) -> String {
 }
 
 pub(super) const ASKPASS_ID: &str = "MORU_ASKPASS_ID";
+/// 설정되면 askpass는 저장한 값 말고는 아무것도 묻지 않고 실패합니다.
+pub(super) const ASKPASS_BATCH: &str = "MORU_ASKPASS_BATCH";
+
+/// 터미널의 ssh와 파일 목록이 함께 쓰는 연결 소켓. `%C`는 서버와 사용자마다 다릅니다.
+/// 소켓 경로는 104바이트를 넘을 수 없어 짧은 `~/.ssh`에 둡니다.
+pub(super) fn control_path(home: &str) -> String {
+    format!("{}/.ssh/moru-%C", home.replace('%', "%%"))
+}
 
 /// 터미널에서 실행할 셸 스크립트. 비밀 값은 담지 않으며 실행하자마자 스스로를 지웁니다.
 pub(super) fn script(host: &Host, home: &str, askpass: &str, failed: &str) -> String {
@@ -218,7 +226,21 @@ pub(super) fn script(host: &Host, home: &str, askpass: &str, failed: &str) -> St
             quote(&host.id),
         ));
     }
-    let args: Vec<_> = arguments(host, home).iter().map(|a| quote(a)).collect();
+    // 파일 목록이 다시 인증하지 않도록 이 연결을 공유합니다. 터미널을 닫으면 함께 끝납니다.
+    script.push_str("mkdir -p -m 700 \"$HOME/.ssh\"\n");
+    let shared = [
+        "-o".to_owned(),
+        "ControlMaster=auto".to_owned(),
+        "-o".to_owned(),
+        format!("ControlPath={}", control_path(home)),
+        "-o".to_owned(),
+        "ControlPersist=no".to_owned(),
+    ];
+    let args: Vec<_> = shared
+        .iter()
+        .chain(&arguments(host, home))
+        .map(|a| quote(a))
+        .collect();
     script.push_str(&format!("/usr/bin/ssh {}\n", args.join(" ")));
     // 접속에 실패하면 오류를 읽을 수 있도록 창을 유지합니다. 255는 ssh 자체의 오류입니다.
     script.push_str(&format!(
@@ -356,6 +378,10 @@ mod tests {
         assert!(text.contains(r"'/Users/me/keys/it'\''s mine'"), "{text}");
         assert!(text.contains("'--' 'example.com'"), "{text}");
         assert!(text.contains("SSH_ASKPASS_REQUIRE=force"));
+        assert!(
+            text.contains("'ControlPath=/Users/me/.ssh/moru-%C'"),
+            "{text}"
+        );
         h.has_secret = false;
         assert!(!script(&h, "/Users/me", "moru", "실패").contains("SSH_ASKPASS"));
     }

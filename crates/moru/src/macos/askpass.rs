@@ -17,8 +17,12 @@ pub(super) fn run(id: &str, prompt: &str) -> ExitCode {
 
 fn answer(id: &str, prompt: &str) -> Result<(), String> {
     let kind = std::env::var("SSH_ASKPASS_PROMPT").unwrap_or_default();
+    let batch = std::env::var_os(ssh::ASKPASS_BATCH).is_some();
     // "none"은 보안 키 터치 안내처럼 답이 필요 없는 알림입니다.
     if kind == "none" {
+        if batch {
+            return Ok(());
+        }
         return terminal()
             .and_then(|mut tty| writeln!(tty, "{prompt}"))
             .map_err(|e| e.to_string());
@@ -36,6 +40,9 @@ fn answer(id: &str, prompt: &str) -> Result<(), String> {
     };
     let reply = match class {
         Prompt::Secret => ssh_store::secret(id)?,
+        Prompt::Ask { .. } if batch => {
+            return Err("터미널로 먼저 접속해 확인해야 합니다.".to_owned())
+        }
         Prompt::Ask { echo } => ask(prompt, echo).map_err(|e| e.to_string())?,
     };
     let mut out = io::stdout();

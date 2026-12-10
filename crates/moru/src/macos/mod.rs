@@ -4,6 +4,8 @@ mod markdown;
 mod menu;
 mod settings;
 mod settings_window;
+#[allow(dead_code)] // 파일 목록 창에서 사용합니다.
+mod sftp;
 mod ssh;
 mod ssh_card;
 mod ssh_editor;
