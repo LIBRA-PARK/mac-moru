@@ -1,10 +1,10 @@
 mod askpass;
 mod file;
+mod files_window;
 mod markdown;
 mod menu;
 mod settings;
 mod settings_window;
-#[allow(dead_code)] // 파일 목록 창에서 사용합니다.
 mod sftp;
 mod ssh;
 mod ssh_card;
@@ -74,6 +74,10 @@ define_class!(
 
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
         fn quit_after_close(&self, _: &NSApplication) -> bool { true }
+
+        // 열어 보려고 내려받은 원격 파일을 남기지 않습니다.
+        #[unsafe(method(applicationWillTerminate:))]
+        fn will_terminate(&self, _: &NSNotification) { sftp::clear_cache(); }
     }
 
     unsafe impl WKNavigationDelegate for Delegate {
