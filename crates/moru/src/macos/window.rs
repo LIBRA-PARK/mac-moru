@@ -275,6 +275,17 @@ impl ReaderWindow {
         self.markdown_document.borrow().clone()
     }
 
+    /// Changes only the font, so the reading position and selection stay put.
+    pub fn set_text_font_size(&self, size: f64) {
+        if self.mode() == Mode::Text {
+            self.text.setFont(Some(&NSFont::systemFontOfSize(size)));
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.get()
+    }
+
     pub fn set_settings(&self, settings: Settings) {
         self.settings.set(settings);
     }

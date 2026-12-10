@@ -23,6 +23,13 @@ pub(super) fn install(app: &NSApplication, delegate: &Delegate) {
     let edit = submenu(&NSString::from_str(s.edit_menu));
     // Each selector is a single-sender AppKit action. Standard commands use the responder chain.
     unsafe {
+        let settings = application.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.settings_menu),
+            Some(sel!(showSettings:)),
+            ns_string!(","),
+        );
+        settings.setTarget(Some(delegate));
+        application.addItem(&NSMenuItem::separatorItem(mtm));
         application.addItemWithTitle_action_keyEquivalent(
             &NSString::from_str(s.quit),
             Some(sel!(terminate:)),

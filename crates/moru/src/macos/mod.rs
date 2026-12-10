@@ -2,11 +2,13 @@ mod file;
 mod markdown;
 mod menu;
 mod settings;
+mod settings_window;
 mod strings;
 mod window;
 
 use self::file::{Mode, OpenFile};
 use self::markdown::Navigation;
+use self::settings_window::SettingsWindow;
 use self::strings::{error_text, strings};
 use self::window::ReaderWindow;
 use objc2::rc::{autoreleasepool, Retained};
@@ -28,6 +30,7 @@ use std::cell::{OnceCell, RefCell};
 #[derive(Default)]
 struct State {
     window: OnceCell<ReaderWindow>,
+    settings_window: OnceCell<SettingsWindow>,
     file: RefCell<Option<OpenFile>>,
 }
 
@@ -120,6 +123,36 @@ define_class!(
                     self.open(url);
                 }
             }
+        }
+
+        #[unsafe(method(showSettings:))]
+        fn show_settings(&self, _: Option<&AnyObject>) {
+            self.ivars()
+                .settings_window
+                .get_or_init(|| SettingsWindow::new(self, self.ui().settings()))
+                .show();
+        }
+
+        #[unsafe(method(changeSetting:))]
+        fn change_setting(&self, _: Option<&AnyObject>) {
+            let Some(panel) = self.ivars().settings_window.get() else { return };
+            let ui = self.ui();
+            let (old, new) = (ui.settings(), panel.read());
+            settings::save(&new);
+            ui.set_settings(new);
+            if new.theme != old.theme {
+                settings::apply_theme(&NSApplication::sharedApplication(self.mtm()), new.theme);
+            }
+            if new.text_font_size != old.text_font_size {
+                ui.set_text_font_size(new.text_font_size);
+            }
+            if new.allow_remote_images != old.allow_remote_images && ui.mode() == Mode::Preview {
+                if let Some(file) = self.ivars().file.borrow().as_ref() {
+                    ui.display(file, Mode::Preview);
+                }
+            }
+            let next = settings::resolve_language(new.language, settings::system_language().as_deref());
+            panel.set_restart_note_visible(next != strings::language());
         }
 
         #[unsafe(method(changeMode:))]

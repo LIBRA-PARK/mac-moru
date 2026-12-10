@@ -2,7 +2,7 @@
 use super::strings::Language;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication};
-use objc2_foundation::{NSArray, NSBundle, NSLocale, NSString, NSUserDefaults};
+use objc2_foundation::{NSArray, NSBundle, NSGlobalDomain, NSLocale, NSString, NSUserDefaults};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum LanguageChoice {
@@ -47,7 +47,6 @@ const THEME: &str = "theme";
 const MARKDOWN_MODE: &str = "markdownInitialMode";
 const FONT_SIZE: &str = "textFontSize";
 const REMOTE_IMAGES: &str = "allowRemoteImages";
-#[allow(dead_code)]
 const APPLE_LANGUAGES: &str = "AppleLanguages";
 
 /// Unknown or missing values fall back to the defaults, so a damaged store never breaks launch.
@@ -95,7 +94,6 @@ pub(super) fn load() -> Settings {
     )
 }
 
-#[allow(dead_code)] // Called by the settings window.
 pub(super) fn save(settings: &Settings) {
     let defaults = NSUserDefaults::standardUserDefaults();
     let set_text = |name, value: &str| {
@@ -165,6 +163,17 @@ pub(super) fn current_localization() -> Option<String> {
         NSLocale::preferredLanguages()
     };
     languages.firstObject().map(|l| l.to_string())
+}
+
+/// The user's first system-wide preferred language, ignoring this app's own override.
+pub(super) fn system_language() -> Option<String> {
+    // NSGlobalDomain is a framework constant string.
+    let global = NSUserDefaults::standardUserDefaults()
+        .persistentDomainForName(unsafe { NSGlobalDomain })?;
+    let languages = global.objectForKey(&key(APPLE_LANGUAGES))?;
+    let languages = languages.downcast::<NSArray>().ok()?;
+    let first = languages.firstObject()?.downcast::<NSString>().ok()?;
+    Some(first.to_string())
 }
 
 pub(super) fn apply_theme(app: &NSApplication, theme: Theme) {

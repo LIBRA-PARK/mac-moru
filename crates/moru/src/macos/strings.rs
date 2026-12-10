@@ -1,5 +1,4 @@
 //! Every piece of UI text the app shows, in each supported language.
-#![allow(dead_code)] // Settings text and English are wired up by the settings window.
 use std::io;
 use std::sync::OnceLock;
 
