@@ -4,6 +4,7 @@ mod files_sidebar;
 mod markdown;
 mod menu;
 mod pty;
+mod search;
 mod settings;
 mod settings_window;
 mod sftp;
