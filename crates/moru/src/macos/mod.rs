@@ -139,6 +139,7 @@ define_class!(
             let ui = self.ui();
             let (old, new) = (ui.settings(), panel.read());
             settings::save(&new);
+            settings::save_language(old.language, new.language);
             ui.set_settings(new);
             if new.theme != old.theme {
                 settings::apply_theme(&NSApplication::sharedApplication(self.mtm()), new.theme);

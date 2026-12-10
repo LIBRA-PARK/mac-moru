@@ -54,7 +54,7 @@ fn from_stored(
     language: Option<&str>,
     theme: Option<&str>,
     markdown_mode: Option<&str>,
-    font: Option<i64>,
+    font: Option<&str>,
     remote: Option<bool>,
 ) -> Settings {
     let default = Settings::default();
@@ -70,9 +70,11 @@ fn from_stored(
             _ => default.theme,
         },
         markdown_preview: markdown_mode == Some("preview"),
-        text_font_size: font.map_or(default.text_font_size, |size| {
-            (size as f64).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
-        }),
+        text_font_size: font
+            .and_then(|size| size.trim().parse::<f64>().ok())
+            .map_or(default.text_font_size, |size| {
+                size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
+            }),
         allow_remote_images: remote.unwrap_or(default.allow_remote_images),
     }
 }
@@ -89,7 +91,7 @@ pub(super) fn load() -> Settings {
         text(LANGUAGE).as_deref(),
         text(THEME).as_deref(),
         text(MARKDOWN_MODE).as_deref(),
-        present(FONT_SIZE).then(|| defaults.integerForKey(&key(FONT_SIZE)) as i64),
+        text(FONT_SIZE).as_deref(),
         present(REMOTE_IMAGES).then(|| defaults.boolForKey(&key(REMOTE_IMAGES))),
     )
 }
@@ -126,19 +128,30 @@ pub(super) fn save(settings: &Settings) {
     );
     defaults.setInteger_forKey(settings.text_font_size as isize, &key(FONT_SIZE));
     defaults.setBool_forKey(settings.allow_remote_images, &key(REMOTE_IMAGES));
-    // AppKit reads this app-level override at the next launch for its own UI.
-    let code = match settings.language {
+}
+
+/// The app-level `AppleLanguages` value to write when the language setting changes from
+/// `old` to `new` (`Some(None)` removes it), or `None` to leave it alone — it may hold a
+/// per-app language chosen in macOS System Settings.
+fn language_override(old: LanguageChoice, new: LanguageChoice) -> Option<Option<&'static str>> {
+    (old != new).then_some(match new {
         LanguageChoice::System => None,
         LanguageChoice::Korean => Some("ko"),
         LanguageChoice::English => Some("en"),
-    };
-    match code {
-        Some(code) => {
+    })
+}
+
+/// Saves the language choice; AppKit reads the override at the next launch for its own UI.
+pub(super) fn save_language(old: LanguageChoice, new: LanguageChoice) {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    match language_override(old, new) {
+        None => {}
+        Some(Some(code)) => {
             let languages = NSArray::from_retained_slice(&[NSString::from_str(code)]);
             // An array of strings is a property-list object.
             unsafe { defaults.setObject_forKey(Some(&languages), &key(APPLE_LANGUAGES)) };
         }
-        None => defaults.removeObjectForKey(&key(APPLE_LANGUAGES)),
+        Some(None) => defaults.removeObjectForKey(&key(APPLE_LANGUAGES)),
     }
 }
 
@@ -202,7 +215,7 @@ mod tests {
             Some("english"),
             Some("dark"),
             Some("preview"),
-            Some(500),
+            Some("500"),
             Some(false),
         );
         assert_eq!(
@@ -215,7 +228,7 @@ mod tests {
             ),
             (LanguageChoice::English, Theme::Dark, true, 30.0, false)
         );
-        let bad = from_stored(Some("x"), Some("blue"), Some("?"), Some(3), None);
+        let bad = from_stored(Some("x"), Some("blue"), Some("?"), Some("3"), None);
         assert_eq!(
             (
                 bad.language,
@@ -226,6 +239,23 @@ mod tests {
             ),
             (LanguageChoice::System, Theme::System, false, 10.0, true)
         );
+    }
+
+    #[test]
+    fn unreadable_font_size_uses_the_default() {
+        let size = |text| from_stored(None, None, None, Some(text), None).text_font_size;
+        assert_eq!(size("big"), 15.0);
+        assert_eq!(size("12"), 12.0);
+    }
+
+    #[test]
+    fn language_override_changes_only_with_the_language() {
+        use LanguageChoice::*;
+        assert_eq!(language_override(System, System), None);
+        assert_eq!(language_override(English, English), None);
+        assert_eq!(language_override(System, English), Some(Some("en")));
+        assert_eq!(language_override(English, Korean), Some(Some("ko")));
+        assert_eq!(language_override(Korean, System), Some(None));
     }
 
     #[test]
