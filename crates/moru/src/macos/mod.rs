@@ -1,4 +1,5 @@
 mod file;
+mod markdown;
 mod menu;
 mod window;
 
