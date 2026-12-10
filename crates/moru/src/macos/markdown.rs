@@ -23,14 +23,35 @@ pub(super) fn render_html(source: &str) -> String {
     html::push_html(&mut body, Parser::new_ext(source, options));
     format!(
         "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">\
-         <meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'\">\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; frame-src 'none'; form-action 'none'\">\
          <style>{STYLE}</style></head><body>\n{body}</body></html>\n"
     )
 }
 
-/// Whether a clicked link leaves the rendered document (anything but an anchor within it).
-pub(super) fn is_external_link(target: &str, document: &str) -> bool {
-    target.split('#').next() != document.split('#').next()
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum Navigation {
+    Stay,
+    OpenInBrowser,
+    OpenInMoru,
+    Block,
+}
+
+/// What to do with a navigation in the rendered document. Documents are untrusted, so
+/// clicks only reach web and mail links or Moru itself, and the page never replaces itself.
+pub(super) fn navigation(clicked: bool, target: &str, document: &str) -> Navigation {
+    let scheme = target
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let same_document = target.split('#').next() == document.split('#').next();
+    match (clicked, scheme.as_str()) {
+        _ if same_document => Navigation::Stay,
+        (false, "about") => Navigation::Stay,
+        (true, "http" | "https" | "mailto") => Navigation::OpenInBrowser,
+        (true, "file") => Navigation::OpenInMoru,
+        _ => Navigation::Block,
+    }
 }
 
 const STYLE: &str = "
@@ -87,11 +108,47 @@ mod tests {
         }
     }
 
+    const DOC: &str = "file:///a/b/";
+
     #[test]
-    fn same_document_anchor_is_not_external() {
-        assert!(!is_external_link("file:///a/b/#sec", "file:///a/b/"));
-        assert!(is_external_link("https://example.com/", "file:///a/b/"));
-        assert!(is_external_link("file:///a/b/other.md", "file:///a/b/"));
+    fn clicked_links_open_only_safe_targets() {
+        assert_eq!(navigation(true, "file:///a/b/#sec", DOC), Navigation::Stay);
+        assert_eq!(
+            navigation(true, "https://example.com/", DOC),
+            Navigation::OpenInBrowser
+        );
+        assert_eq!(
+            navigation(true, "HTTP://example.com/", DOC),
+            Navigation::OpenInBrowser
+        );
+        assert_eq!(
+            navigation(true, "mailto:a@b.c", DOC),
+            Navigation::OpenInBrowser
+        );
+        assert_eq!(
+            navigation(true, "file:///a/b/other.md", DOC),
+            Navigation::OpenInMoru
+        );
+        assert_eq!(
+            navigation(true, "file:///a/b/setup.command", DOC),
+            Navigation::OpenInMoru
+        );
+        assert_eq!(navigation(true, "smb://host/share", DOC), Navigation::Block);
+        assert_eq!(navigation(true, "x-custom:run", DOC), Navigation::Block);
+    }
+
+    #[test]
+    fn page_cannot_navigate_itself_away() {
+        assert_eq!(navigation(false, DOC, DOC), Navigation::Stay);
+        assert_eq!(navigation(false, "about:blank", DOC), Navigation::Stay);
+        assert_eq!(
+            navigation(false, "https://example.com/", DOC),
+            Navigation::Block
+        );
+        assert_eq!(
+            navigation(false, "file:///etc/other.html", DOC),
+            Navigation::Block
+        );
     }
 
     #[test]

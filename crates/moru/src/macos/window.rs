@@ -15,6 +15,7 @@ use objc2_foundation::{
 };
 use objc2_quick_look_ui::{QLPreviewView, QLPreviewViewStyle};
 use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebpagePreferences};
+use std::cell::RefCell;
 
 const HEADER_HEIGHT: f64 = 54.0;
 const FOOTER_HEIGHT: f64 = 42.0;
@@ -28,6 +29,8 @@ pub(super) struct ReaderWindow {
     text: Retained<NSTextView>,
     preview: Option<Retained<QLPreviewView>>,
     markdown_view: Retained<WKWebView>,
+    /// URL of the document last loaded into `markdown_view`, for its navigation policy.
+    markdown_document: RefCell<String>,
     status: Retained<NSTextField>,
     pager: Retained<NSStackView>,
     pub page_input: Retained<NSTextField>,
@@ -149,6 +152,7 @@ impl ReaderWindow {
             text,
             preview,
             markdown_view,
+            markdown_document: RefCell::new(String::new()),
             status,
             pager,
             page_input,
@@ -207,6 +211,10 @@ impl ReaderWindow {
             let html = source.map(markdown::render_html).unwrap_or_default();
             // Relative links and images resolve against the markdown file's folder.
             let base = source.and(file.url.URLByDeletingLastPathComponent());
+            *self.markdown_document.borrow_mut() = base
+                .as_deref()
+                .and_then(|url| url.absoluteString())
+                .map_or_else(|| "about:blank".to_owned(), |url| url.to_string());
             unsafe {
                 self.markdown_view
                     .loadHTMLString_baseURL(&NSString::from_str(&html), base.as_deref())
@@ -247,6 +255,10 @@ impl ReaderWindow {
             .setStringValue(&NSString::from_str(&format!("/ {}", file.page_count())));
         self.previous.setEnabled(file.page_number() > 1);
         self.next.setEnabled(file.page_number() < file.page_count());
+    }
+
+    pub fn markdown_document(&self) -> String {
+        self.markdown_document.borrow().clone()
     }
 
     pub fn set_page_number(&self, number: u64) {

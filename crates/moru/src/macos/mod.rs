@@ -4,6 +4,7 @@ mod menu;
 mod window;
 
 use self::file::OpenFile;
+use self::markdown::Navigation;
 use self::window::ReaderWindow;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -61,27 +62,37 @@ define_class!(
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide_navigation(
             &self,
-            web_view: &WKWebView,
+            _: &WKWebView,
             action: &WKNavigationAction,
             decision: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy)>,
         ) {
-            // Clicked links open in their default app; the rendered document itself still loads.
-            let target = unsafe { action.request().URL() };
-            let external = unsafe { action.navigationType() } == WKNavigationType::LinkActivated
-                && target.as_deref().is_some_and(|url| {
-                    let document = unsafe { web_view.URL() }
-                        .and_then(|url| url.absoluteString())
-                        .unwrap_or_default();
-                    let target = url.absoluteString().unwrap_or_default();
-                    markdown::is_external_link(&target.to_string(), &document.to_string())
-                });
-            if external {
-                if let Some(url) = &target {
-                    NSWorkspace::sharedWorkspace().openURL(url);
-                }
+            // WebKit getters, called on the main thread inside its own delegate callback.
+            let (clicked, url) = unsafe {
+                (
+                    action.navigationType() == WKNavigationType::LinkActivated,
+                    action.request().URL(),
+                )
+            };
+            let Some(url) = url else {
                 decision.call((WKNavigationActionPolicy::Cancel,));
+                return;
+            };
+            let target = url.absoluteString().unwrap_or_default().to_string();
+            let policy = markdown::navigation(clicked, &target, &self.ui().markdown_document());
+            let allow = policy == Navigation::Stay;
+            decision.call((if allow {
+                WKNavigationActionPolicy::Allow
             } else {
-                decision.call((WKNavigationActionPolicy::Allow,));
+                WKNavigationActionPolicy::Cancel
+            },));
+            match policy {
+                Navigation::OpenInBrowser => {
+                    NSWorkspace::sharedWorkspace().openURL(&url);
+                }
+                Navigation::OpenInMoru => {
+                    self.open(url);
+                }
+                Navigation::Stay | Navigation::Block => {}
             }
         }
     }
