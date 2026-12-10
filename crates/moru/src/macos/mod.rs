@@ -133,6 +133,13 @@ define_class!(
             }
         }
 
+        #[unsafe(method(changeTerminal:))]
+        fn change_terminal(&self, _: Option<&AnyObject>) {
+            if let Some(panel) = self.ivars().settings_window.get() {
+                ssh_store::set_terminal(panel.terminal());
+            }
+        }
+
         #[unsafe(method(showSettings:))]
         fn show_settings(&self, _: Option<&AnyObject>) {
             self.ivars()
