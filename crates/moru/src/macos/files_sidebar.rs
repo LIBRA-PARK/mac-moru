@@ -1,5 +1,6 @@
 //! 메인 창 왼쪽의 원격 파일 목록. sftp는 별도 스레드에서 실행하고 타이머로 결과를 받습니다.
 use super::sftp::{self, Change, Entry, Kind, Listing};
+use super::slide::Slide;
 use super::ssh::Host;
 use super::ssh_editor::symbol_button;
 use super::strings::strings;
@@ -52,8 +53,8 @@ enum Event {
 
 struct Views {
     window: Retained<NSWindow>,
-    /// 창을 나눈 왼쪽 칸. 서버를 고르기 전에는 숨깁니다.
-    pane: Retained<NSView>,
+    /// 창을 나눈 왼쪽 칸. 서버를 고르기 전에는 접어 둡니다.
+    sidebar: Retained<Slide>,
     /// 창 아래의 상태바.
     bar: Retained<NSView>,
     /// 연결 상태를 색으로 알리는 작은 점.
@@ -157,6 +158,11 @@ define_class!(
             }
         }
 
+        #[unsafe(method(toggleFileList:))]
+        fn toggle_file_list(&self, _: Option<&AnyObject>) {
+            self.toggle();
+        }
+
         #[unsafe(method(toggleTerminal:))]
         fn toggle_terminal(&self, _: Option<&AnyObject>) {
             self.ivars().terminal.toggle();
@@ -234,11 +240,11 @@ define_class!(
 );
 
 impl FilesSidebar {
-    /// `pane`은 `window`를 나눈 왼쪽 칸이고 `bar`는 아래의 상태바 자리입니다.
+    /// `sidebar`는 `window`를 나눈 왼쪽 칸이고 `bar`는 아래의 상태바 자리입니다.
     pub fn new(
         mtm: MainThreadMarker,
         window: Retained<NSWindow>,
-        pane: Retained<NSView>,
+        sidebar: Retained<Slide>,
         bar: Retained<NSView>,
         terminal: Retained<TerminalPane>,
     ) -> Retained<Self> {
@@ -259,7 +265,7 @@ impl FilesSidebar {
         });
         // NSObject의 지정 초기화 메서드는 인자가 없습니다.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
-        let views = this.build(window, pane, bar);
+        let views = this.build(window, sidebar, bar);
         let _ = this.ivars().views.set(views);
         this
     }
@@ -268,6 +274,26 @@ impl FilesSidebar {
     pub fn forget(&self, id: &str) {
         if self.host().is_some_and(|h| h.id == id) {
             self.hide();
+        }
+    }
+
+    /// 연결은 둔 채 파일 목록만 접거나 폅니다. 접속한 서버가 없으면 아무것도 하지 않습니다.
+    pub fn toggle(&self) {
+        if self.host().is_none() {
+            return;
+        }
+        let views = self.views();
+        if !views.sidebar.is_open() {
+            self.reveal();
+            return;
+        }
+        views.sidebar.close();
+        // 숨긴 목록에 포커스가 남지 않게 합니다.
+        let terminal = &self.ivars().terminal;
+        if terminal.is_visible() {
+            terminal.show();
+        } else {
+            views.window.makeFirstResponder(None);
         }
     }
 
@@ -320,7 +346,7 @@ impl FilesSidebar {
 
     fn reveal(&self) {
         let views = self.views();
-        if views.pane.isHidden() {
+        if !views.sidebar.is_open() {
             // 파일 보기가 좁아지지 않도록 창을 넓힙니다.
             let mut frame = views.window.frame();
             if frame.size.width < WINDOW_WIDTH {
@@ -329,7 +355,7 @@ impl FilesSidebar {
                 frame.size.width = WINDOW_WIDTH;
                 views.window.setFrame_display(frame, true);
             }
-            views.pane.setHidden(false);
+            views.sidebar.open();
         }
         views.bar.setHidden(false);
         let terminal = &self.ivars().terminal;
@@ -365,7 +391,7 @@ impl FilesSidebar {
         self.show_entries(Vec::new());
         self.set_busy(None);
         let views = self.views();
-        views.pane.setHidden(true);
+        views.sidebar.dismiss();
         views.bar.setHidden(true);
     }
 
@@ -801,7 +827,7 @@ impl FilesSidebar {
     fn build(
         &self,
         window: Retained<NSWindow>,
-        pane: Retained<NSView>,
+        sidebar: Retained<Slide>,
         bar: Retained<NSView>,
     ) -> Views {
         let mtm = self.mtm();
@@ -909,7 +935,9 @@ impl FilesSidebar {
         spinner.setControlSize(NSControlSize::Small);
         spinner.setDisplayedWhenStopped(false);
         let status = on_bar_label(&NSColor::secondaryLabelColor());
+        let fold = icon("sidebar.left", s.files_toggle_hint, sel!(toggleFileList:));
         let items = row(&[
+            &fold,
             &dot,
             &connection,
             &destination,
@@ -943,25 +971,47 @@ impl FilesSidebar {
         }
         let footer = row(&[&upload, &folder, &spacer(), &download, &rename, &delete]);
 
+        // 내용은 최소 너비를 지키며 오른쪽 끝을 따라갑니다. 사이드바가 그보다 좁은 동안에는
+        // 창 왼쪽 밖으로 밀려나므로 미끄러지듯 드나듭니다.
+        let pane = sidebar.pane();
+        let body = NSView::new(mtm);
+        body.setTranslatesAutoresizingMaskIntoConstraints(false);
+        pane.addSubview(&body);
+        let leading = body
+            .leadingAnchor()
+            .constraintEqualToAnchor(&pane.leadingAnchor());
+        leading.setPriority(490.0);
+        for constraint in [
+            leading,
+            body.trailingAnchor()
+                .constraintEqualToAnchor(&pane.trailingAnchor()),
+            body.topAnchor().constraintEqualToAnchor(&pane.topAnchor()),
+            body.bottomAnchor()
+                .constraintEqualToAnchor(&pane.bottomAnchor()),
+            body.widthAnchor()
+                .constraintGreaterThanOrEqualToConstant(240.0),
+        ] {
+            constraint.setActive(true);
+        }
         for view in [&location as &NSView, &scroll, &footer] {
             view.setTranslatesAutoresizingMaskIntoConstraints(false);
-            pane.addSubview(view);
+            body.addSubview(view);
             let inset = if view == &*scroll as &NSView {
                 0.0
             } else {
                 10.0
             };
             view.leadingAnchor()
-                .constraintEqualToAnchor_constant(&pane.leadingAnchor(), inset)
+                .constraintEqualToAnchor_constant(&body.leadingAnchor(), inset)
                 .setActive(true);
             view.trailingAnchor()
-                .constraintEqualToAnchor_constant(&pane.trailingAnchor(), -inset)
+                .constraintEqualToAnchor_constant(&body.trailingAnchor(), -inset)
                 .setActive(true);
         }
         for constraint in [
             location
                 .topAnchor()
-                .constraintEqualToAnchor_constant(&pane.topAnchor(), 10.0),
+                .constraintEqualToAnchor_constant(&body.topAnchor(), 10.0),
             scroll
                 .topAnchor()
                 .constraintEqualToAnchor_constant(&location.bottomAnchor(), 4.0),
@@ -970,14 +1020,14 @@ impl FilesSidebar {
                 .constraintEqualToAnchor_constant(&scroll.bottomAnchor(), 6.0),
             footer
                 .bottomAnchor()
-                .constraintEqualToAnchor_constant(&pane.bottomAnchor(), -8.0),
+                .constraintEqualToAnchor_constant(&body.bottomAnchor(), -8.0),
         ] {
             constraint.setActive(true);
         }
 
         Views {
             window,
-            pane,
+            sidebar,
             bar,
             dot,
             connection,

@@ -285,6 +285,10 @@ impl SshWindow {
         }
     }
 
+    pub fn toggle_file_list(&self) {
+        self.files().toggle();
+    }
+
     fn files(&self) -> &FilesSidebar {
         self.ivars().files.get().expect("new에서 넣습니다")
     }

@@ -2,6 +2,7 @@ use super::file::{Mode, OpenFile};
 use super::files_sidebar;
 use super::markdown;
 use super::settings::Settings;
+use super::slide::{self, Slide};
 use super::strings::strings;
 use super::Delegate;
 use block2::RcBlock;
@@ -38,7 +39,7 @@ const STATUS_HEIGHT: f64 = 24.0;
 pub(super) struct ReaderWindow {
     pub window: Retained<NSWindow>,
     /// 원격 파일 목록이 들어갈 왼쪽 칸. 접속하기 전에는 숨깁니다.
-    pub sidebar: Retained<NSView>,
+    pub sidebar: Retained<Slide>,
     /// 창 아래의 연결 상태바. 접속하기 전에는 숨깁니다.
     pub status_bar: Retained<NSView>,
     /// 내장 터미널이 들어갈 칸. 파일 보기 위에 놓이며 접속하기 전에는 숨깁니다.
@@ -493,7 +494,7 @@ impl ReaderWindow {
 fn split(
     delegate: &Delegate,
     window: &NSWindow,
-) -> (Retained<NSView>, Retained<NSView>, Retained<NSView>) {
+) -> (Retained<Slide>, Retained<NSView>, Retained<NSView>) {
     let mtm = delegate.mtm();
     let split = NSSplitView::new(mtm);
     // 대리자는 창보다 오래 살며, 숨긴 사이드바의 구분선을 감춥니다.
@@ -508,18 +509,19 @@ fn split(
     split.addArrangedSubview(&content);
     // 창 크기를 바꾸면 파일 보기가 늘고 줄어듭니다.
     split.setHoldingPriority_forSubviewAtIndex(260.0, 0);
-    for (view, width) in [(&sidebar, files_sidebar::WIDTH), (&content, 480.0)] {
+    let [minimum, _] = [&sidebar, &content].map(|view| {
         view.setTranslatesAutoresizingMaskIntoConstraints(false);
-        view.widthAnchor()
-            .constraintGreaterThanOrEqualToConstant(width.min(240.0))
-            .setActive(true);
-    }
+        let minimum = view
+            .widthAnchor()
+            .constraintGreaterThanOrEqualToConstant(240.0);
+        minimum.setActive(true);
+        minimum
+    });
     let preferred = sidebar
         .widthAnchor()
         .constraintEqualToConstant(files_sidebar::WIDTH);
     // 구분선을 끌면 바뀔 수 있는 기본 너비입니다.
-    // 구분선을 끄는 우선순위(490)보다 낮아야 합니다.
-    preferred.setPriority(480.0);
+    preferred.setPriority(slide::RESTING_PRIORITY);
     preferred.setActive(true);
     sidebar.setHidden(true);
 
@@ -541,6 +543,7 @@ fn split(
         .constraintEqualToConstant(STATUS_HEIGHT)
         .setActive(true);
     window.setContentView(Some(&stack));
+    let sidebar = Slide::new(mtm, sidebar, minimum, preferred);
     (sidebar, content, status_bar)
 }
 

@@ -54,6 +54,12 @@ pub(super) fn install(app: &NSApplication, delegate: &Delegate) {
             ns_string!("t"),
         );
         toggle.setTarget(Some(delegate));
+        let files = file.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.files_toggle),
+            Some(sel!(toggleFileList:)),
+            ns_string!("["),
+        );
+        files.setTarget(Some(delegate));
         file.addItemWithTitle_action_keyEquivalent(
             &NSString::from_str(s.close_window),
             Some(sel!(performClose:)),
