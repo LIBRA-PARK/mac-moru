@@ -3,14 +3,18 @@ use super::markdown;
 use super::settings::Settings;
 use super::strings::strings;
 use super::Delegate;
+use block2::RcBlock;
 use moru_reader::format_hex;
 use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
-use objc2::{sel, MainThreadOnly};
+use objc2::{sel, MainThreadOnly, Message};
 use objc2_app_kit::{
-    NSBackingStoreType, NSButton, NSColor, NSFont, NSImage, NSImageSymbolConfiguration,
-    NSImageView, NSLayoutAttribute, NSScrollView, NSSegmentedControl, NSStackView, NSTextField,
-    NSTextView, NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowStyleMask,
+    NSAccessibility, NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance,
+    NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBackingStoreType, NSBox, NSBoxType, NSButton,
+    NSColor, NSFont, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
+    NSLayoutGuide, NSScrollView, NSSegmentedControl, NSStackView, NSTextField, NSTextView,
+    NSTitlebarAccessoryViewController, NSTitlebarSeparatorStyle, NSUserInterfaceLayoutOrientation,
+    NSView, NSWindow, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     ns_string, MainThreadMarker, NSArray, NSPoint, NSRange, NSRect, NSSize, NSString,
@@ -18,9 +22,14 @@ use objc2_foundation::{
 use objc2_quick_look_ui::{QLPreviewView, QLPreviewViewStyle};
 use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebpagePreferences};
 use std::cell::{Cell, RefCell};
+use std::ptr::NonNull;
+use std::rc::Rc;
 
-const HEADER_HEIGHT: f64 = 54.0;
-const FOOTER_HEIGHT: f64 = 42.0;
+const TOOLBAR_HEIGHT: f64 = 40.0;
+const FOOTER_HEIGHT: f64 = 32.0;
+/// File-open reveal and view-switch cross-fade, in seconds.
+const REVEAL: f64 = 0.16;
+const SWITCH: f64 = 0.12;
 
 pub(super) struct ReaderWindow {
     pub window: Retained<NSWindow>,
@@ -35,6 +44,10 @@ pub(super) struct ReaderWindow {
     markdown_document: RefCell<(String, String)>,
     settings: Cell<Settings>,
     status: Retained<NSTextField>,
+    /// Bumped on every view switch so a stale cross-fade does not hide the current view.
+    switches: Rc<Cell<u64>>,
+    revealing: Cell<bool>,
+    size: Retained<NSTextField>,
     pager: Retained<NSStackView>,
     pub page_input: Retained<NSTextField>,
     page_total: Retained<NSTextField>,
@@ -53,7 +66,9 @@ impl ReaderWindow {
                 NSWindowStyleMask::Titled
                     | NSWindowStyleMask::Closable
                     | NSWindowStyleMask::Miniaturizable
-                    | NSWindowStyleMask::Resizable,
+                    | NSWindowStyleMask::Resizable
+                    // Content runs under the translucent title bar, like light behind paper.
+                    | NSWindowStyleMask::FullSizeContentView,
                 NSBackingStoreType::Buffered,
                 false,
             );
@@ -61,6 +76,10 @@ impl ReaderWindow {
             window
         };
         window.setTitle(ns_string!("Moru"));
+        window.setBackgroundColor(Some(&paper()));
+        // Empty window: no content behind the bar, so let the paper run through it.
+        window.setTitlebarAppearsTransparent(true);
+        window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::Line);
         window.setContentMinSize(NSSize::new(660.0, 320.0));
         window.center();
 
@@ -70,8 +89,10 @@ impl ReaderWindow {
         fill(&root, &reader, 0.0, 0.0);
         reader.setHidden(true);
 
-        let open = button(delegate, strings().open_file, sel!(openDocument:));
+        let open = icon_button(delegate, "folder", strings().open_file, sel!(openDocument:));
         let modes = NSSegmentedControl::new(mtm);
+        modes.setSelectedSegmentBezelColor(Some(&segment_indigo()));
+        modes.setEnabled(false);
         modes.setSegmentCount(3);
         let s = strings();
         for (i, title) in [s.mode_preview, s.mode_text, s.mode_hex].iter().enumerate() {
@@ -82,11 +103,39 @@ impl ReaderWindow {
             modes.setTarget(Some(delegate));
             modes.setAction(Some(sel!(changeMode:)));
         }
-        let header = bar(mtm, &reader, &open, &modes, HEADER_HEIGHT);
-        header
-            .topAnchor()
-            .constraintEqualToAnchor(&reader.topAnchor())
+        // The view row lives in the title bar's own translucent material, under the title.
+        let toolbar = NSView::initWithFrame(
+            NSView::alloc(mtm),
+            NSRect::new(NSPoint::ZERO, NSSize::new(860.0, TOOLBAR_HEIGHT)),
+        );
+        for view in [&**modes as &NSView, &**open] {
+            attach(&toolbar, view);
+            view.centerYAnchor()
+                .constraintEqualToAnchor(&toolbar.centerYAnchor())
+                .setActive(true);
+        }
+        modes
+            .centerXAnchor()
+            .constraintEqualToAnchor(&toolbar.centerXAnchor())
             .setActive(true);
+        open.trailingAnchor()
+            .constraintEqualToAnchor_constant(&toolbar.trailingAnchor(), -14.0)
+            .setActive(true);
+        // Drawn here because the system title bar separator does not show over the accessory.
+        hairline(mtm, &toolbar)
+            .bottomAnchor()
+            .constraintEqualToAnchor(&toolbar.bottomAnchor())
+            .setActive(true);
+        let accessory = NSTitlebarAccessoryViewController::new(mtm);
+        accessory.setView(&toolbar);
+        accessory.setLayoutAttribute(NSLayoutAttribute::Bottom);
+        window.addTitlebarAccessoryViewController(&accessory);
+        // Below the title bar and its accessory; views that cannot inset their content start here.
+        let top = window
+            .contentLayoutGuide()
+            .and_then(|guide| guide.downcast::<NSLayoutGuide>().ok())
+            .expect("NSWindow content layout guide")
+            .topAnchor();
 
         let scroll = NSTextView::scrollableTextView(mtm);
         let text = scroll
@@ -96,8 +145,11 @@ impl ReaderWindow {
         text.setRichText(false);
         text.setEditable(false);
         text.setSelectable(true);
-        text.setTextContainerInset(NSSize::new(18.0, 16.0));
-        fill(&reader, &scroll, HEADER_HEIGHT, FOOTER_HEIGHT);
+        text.setTextContainerInset(NSSize::new(28.0, 20.0));
+        text.setBackgroundColor(&paper());
+        scroll.setBackgroundColor(&paper());
+        // The scroll view insets its own content below the title bar, so text scrolls under it.
+        fill(&reader, &scroll, 0.0, FOOTER_HEIGHT);
 
         // Normal style embeds a read-only Quick Look view; it closes with its window.
         let preview = unsafe {
@@ -108,18 +160,40 @@ impl ReaderWindow {
             )
         };
         if let Some(view) = &preview {
-            fill(&reader, view, HEADER_HEIGHT, FOOTER_HEIGHT);
+            fill_below(&reader, view, &top, FOOTER_HEIGHT);
             view.setHidden(true);
         }
         let markdown_view = markdown_view(mtm, scroll.frame());
         // The delegate outlives the window and implements the navigation policy method.
         unsafe { markdown_view.setNavigationDelegate(Some(ProtocolObject::from_ref(delegate))) };
-        fill(&reader, &markdown_view, HEADER_HEIGHT, FOOTER_HEIGHT);
+        fill_below(&reader, &markdown_view, &top, FOOTER_HEIGHT);
         markdown_view.setHidden(true);
 
         let status = NSTextField::labelWithString(ns_string!(""), mtm);
         status.setFont(Some(&NSFont::systemFontOfSize(12.0)));
         status.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        let status_chip = NSImageView::new(mtm);
+        status_chip.setImage(
+            NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                ns_string!("circle.fill"),
+                None,
+            )
+            .as_deref(),
+        );
+        status_chip.setSymbolConfiguration(Some(
+            &NSImageSymbolConfiguration::configurationWithPointSize_weight(6.0, 0.0),
+        ));
+        status_chip.setContentTintColor(Some(&indigo()));
+        let kind = NSStackView::stackViewWithViews(
+            &NSArray::<NSView>::from_slice(&[&status_chip, &status]),
+            mtm,
+        );
+        kind.setSpacing(7.0);
+        let size = NSTextField::labelWithString(ns_string!(""), mtm);
+        size.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
+            12.0, 0.0,
+        )));
+        size.setTextColor(Some(&NSColor::secondaryLabelColor()));
         let previous = button(delegate, s.previous, sel!(previousPage:));
         let next = button(delegate, s.next, sel!(nextPage:));
         let page_input = NSTextField::textFieldWithString(ns_string!("1"), mtm);
@@ -134,12 +208,20 @@ impl ReaderWindow {
             page_input.setAction(Some(sel!(goToPage:)));
         }
         let page_total = NSTextField::labelWithString(ns_string!(""), mtm);
+        for field in [&page_input, &page_total] {
+            field.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
+                12.0, 0.0,
+            )));
+        }
         let pager = NSStackView::stackViewWithViews(
             &NSArray::<NSView>::from_slice(&[&previous, &page_input, &page_total, &next]),
             mtm,
         );
         pager.setSpacing(6.0);
-        let footer = bar(mtm, &reader, &status, &pager, FOOTER_HEIGHT);
+        let info =
+            NSStackView::stackViewWithViews(&NSArray::<NSView>::from_slice(&[&pager, &size]), mtm);
+        info.setSpacing(16.0);
+        let footer = bar(mtm, &reader, &kind, &info, FOOTER_HEIGHT);
         footer
             .bottomAnchor()
             .constraintEqualToAnchor(&reader.bottomAnchor())
@@ -157,6 +239,9 @@ impl ReaderWindow {
             markdown_document: RefCell::default(),
             settings: Cell::default(),
             status,
+            switches: Rc::default(),
+            revealing: Cell::new(false),
+            size,
             pager,
             page_input,
             page_total,
@@ -176,12 +261,18 @@ impl ReaderWindow {
     pub fn opened(&self, file: &OpenFile, name: &NSString) {
         self.window.setRepresentedURL(Some(&file.url));
         self.window.setTitle(name);
+        self.window.setTitlebarAppearsTransparent(false);
         self.welcome.setHidden(true);
         self.reader.setHidden(false);
+        self.modes.setEnabled(true);
+        self.revealing.set(true);
         self.display(
             file,
             file.initial_mode(self.settings.get().markdown_preview),
         );
+        self.revealing.set(false);
+        // The signature move: the file comes up from behind the paper; the bars stay still.
+        fade_in(self.shown(), REVEAL);
     }
 
     pub fn display(&self, file: &OpenFile, requested: Mode) {
@@ -189,6 +280,7 @@ impl ReaderWindow {
             .encoding
             .and_then(|encoding| encoding.decode(&file.page));
         let can_preview = self.preview.is_some() || file.markdown.is_some();
+        let old = self.shown().retain();
         let mode = match requested {
             Mode::Preview if !can_preview => Mode::Hex,
             Mode::Text if decoded.is_none() => Mode::Hex,
@@ -251,24 +343,82 @@ impl ReaderWindow {
             self.text.scrollRangeToVisible(NSRange::new(0, 0));
         }
 
+        if !self.revealing.get() {
+            self.cross_fade(&old);
+        }
+
         let s = strings();
-        let size = (s.bytes)(file.byte_len());
-        let status = match (file.byte_len(), mode, file.encoding) {
-            (0, _, _) => format!("{} · {size}", s.empty_file),
-            _ if source.is_some() => format!("{} · {size}", s.markdown),
-            (_, Mode::Text, Some(encoding)) => format!("{} · {size}", encoding.label()),
-            (_, Mode::Hex, _) if requested == Mode::Text => {
-                format!("{} · {size}", s.hex_page)
-            }
-            _ => size,
+        let kind = match (file.byte_len(), mode, file.encoding) {
+            (0, _, _) => s.empty_file.to_owned(),
+            _ if source.is_some() => s.markdown.to_owned(),
+            (_, Mode::Text, Some(encoding)) => encoding.label().to_owned(),
+            (_, Mode::Hex, _) if requested == Mode::Text => s.hex_page.to_owned(),
+            (_, _, Some(encoding)) => encoding.label().to_owned(),
+            _ => s.binary.to_owned(),
         };
-        self.status.setStringValue(&NSString::from_str(&status));
+        self.status.setStringValue(&NSString::from_str(&kind));
+        self.size
+            .setStringValue(&NSString::from_str(&(s.bytes)(file.byte_len())));
         self.pager.setHidden(show_preview || file.page_count() == 1);
         self.set_page_number(file.page_number());
         self.page_total
             .setStringValue(&NSString::from_str(&format!("/ {}", file.page_count())));
         self.previous.setEnabled(file.page_number() > 1);
         self.next.setEnabled(file.page_number() < file.page_count());
+    }
+
+    /// The content view on screen: markdown, Quick Look, or the text/hex scroll view.
+    fn shown(&self) -> &NSView {
+        match &self.preview {
+            _ if !self.markdown_view.isHidden() => &self.markdown_view,
+            Some(view) if !view.isHidden() => view,
+            _ => &self.scroll,
+        }
+    }
+
+    /// Keeps `old` on screen while the newly shown view takes its place, then hides it.
+    fn cross_fade(&self, old: &Retained<NSView>) {
+        let new = self.shown();
+        if std::ptr::eq(&**old, new)
+            || NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+        {
+            return;
+        }
+        // Subview order: scroll view, Quick Look, markdown. The upper view does the fading.
+        let rank = |view: &NSView| {
+            [&*self.scroll as &NSView, &self.markdown_view]
+                .iter()
+                .position(|v| std::ptr::eq(*v, view))
+                .map_or(1, |i| i * 2)
+        };
+        let new_on_top = rank(new) > rank(old);
+        old.setHidden(false);
+        if new_on_top {
+            new.setAlphaValue(0.0);
+        }
+        let generation = self.switches.get() + 1;
+        self.switches.set(generation);
+        let (switches, old, new) = (self.switches.clone(), old.clone(), new.retain());
+        let changes = RcBlock::new({
+            let (old, new) = (old.clone(), new.clone());
+            move |context: NonNull<NSAnimationContext>| {
+                // AppKit passes the current, valid animation context.
+                unsafe { context.as_ref() }.setDuration(SWITCH);
+                if new_on_top {
+                    new.animator().setAlphaValue(1.0);
+                } else {
+                    old.animator().setAlphaValue(0.0);
+                }
+            }
+        });
+        let done = RcBlock::new(move || {
+            if switches.get() == generation {
+                old.setHidden(true);
+            }
+            old.setAlphaValue(1.0);
+            new.setAlphaValue(1.0);
+        });
+        NSAnimationContext::runAnimationGroup_completionHandler(&changes, Some(&done));
     }
 
     pub fn markdown_document(&self) -> (String, String) {
@@ -335,18 +485,45 @@ fn button(delegate: &Delegate, title: &str, action: Sel) -> Retained<NSButton> {
     }
 }
 
+/// A toolbar-style icon button; the title becomes its tooltip and accessibility label.
+fn icon_button(delegate: &Delegate, symbol: &str, title: &str, action: Sel) -> Retained<NSButton> {
+    let title = NSString::from_str(title);
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(symbol),
+        Some(&title),
+    )
+    .expect("SF Symbol available on macOS 11");
+    // The action is a single-sender method implemented by Delegate.
+    let button = unsafe {
+        NSButton::buttonWithImage_target_action(
+            &image,
+            Some(delegate),
+            Some(action),
+            delegate.mtm(),
+        )
+    };
+    // A bordered toolbar bezel paints its symbol in the accent colour and ignores the tint.
+    button.setBordered(false);
+    // Monochrome like other Mac toolbar icons; indigo stays reserved for the selected view.
+    button.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+    button.setToolTip(Some(&title));
+    button.setAccessibilityLabel(Some(&title));
+    button
+}
+
 fn welcome_view(delegate: &Delegate, root: &NSView) -> Retained<NSStackView> {
+    // Open… sits in the title bar from the first moment; the empty window holds one mark only.
     let mtm = delegate.mtm();
     let symbol = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        ns_string!("doc.text.magnifyingglass"),
+        ns_string!("rectangle.split.2x2"),
         None,
     );
     let icon = NSImageView::new(mtm);
     icon.setImage(symbol.as_deref());
     icon.setSymbolConfiguration(Some(
-        &NSImageSymbolConfiguration::configurationWithPointSize_weight(40.0, 0.0),
+        &NSImageSymbolConfiguration::configurationWithPointSize_weight(44.0, -0.4),
     ));
-    icon.setContentTintColor(Some(&NSColor::controlAccentColor()));
+    icon.setContentTintColor(Some(&lattice()));
     icon.widthAnchor()
         .constraintEqualToConstant(54.0)
         .setActive(true);
@@ -354,13 +531,10 @@ fn welcome_view(delegate: &Delegate, root: &NSView) -> Retained<NSStackView> {
         .constraintEqualToConstant(54.0)
         .setActive(true);
     let prompt = NSTextField::labelWithString(&NSString::from_str(strings().choose_file), mtm);
-    prompt.setFont(Some(&NSFont::systemFontOfSize_weight(19.0, 0.23)));
-    let open = button(delegate, strings().open_file, sel!(openDocument:));
-    open.setKeyEquivalent(ns_string!("\r"));
-    let stack = NSStackView::stackViewWithViews(
-        &NSArray::<NSView>::from_slice(&[&icon, &prompt, &open]),
-        mtm,
-    );
+    prompt.setFont(Some(&NSFont::systemFontOfSize(15.0)));
+    prompt.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    let stack =
+        NSStackView::stackViewWithViews(&NSArray::<NSView>::from_slice(&[&icon, &prompt]), mtm);
     stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
     stack.setAlignment(NSLayoutAttribute::CenterX);
     stack.setSpacing(14.0);
@@ -401,6 +575,20 @@ fn fill(parent: &NSView, child: &NSView, top: f64, bottom: f64) {
         .setActive(true);
 }
 
+/// A full-width separator line inside `row`; the caller pins its top or bottom.
+fn hairline(mtm: MainThreadMarker, row: &NSView) -> Retained<NSBox> {
+    let rail = NSBox::new(mtm);
+    rail.setBoxType(NSBoxType::Separator);
+    attach(row, &rail);
+    rail.leadingAnchor()
+        .constraintEqualToAnchor(&row.leadingAnchor())
+        .setActive(true);
+    rail.trailingAnchor()
+        .constraintEqualToAnchor(&row.trailingAnchor())
+        .setActive(true);
+    rail
+}
+
 fn bar(
     mtm: MainThreadMarker,
     parent: &NSView,
@@ -408,8 +596,13 @@ fn bar(
     right: &NSView,
     height: f64,
 ) -> Retained<NSView> {
+    // Transparent, so the window's paper ground shows through under a hairline rail.
     let row = NSView::new(mtm);
     attach(parent, &row);
+    let rail = hairline(mtm, &row);
+    rail.topAnchor()
+        .constraintEqualToAnchor(&row.topAnchor())
+        .setActive(true);
     row.leadingAnchor()
         .constraintEqualToAnchor(&parent.leadingAnchor())
         .setActive(true);
@@ -436,4 +629,84 @@ fn bar(
         .constraintLessThanOrEqualToAnchor_constant(&right.leadingAnchor(), -10.0)
         .setActive(true);
     row
+}
+
+fn fill_below(
+    parent: &NSView,
+    child: &NSView,
+    top: &objc2_app_kit::NSLayoutYAxisAnchor,
+    bottom: f64,
+) {
+    attach(parent, child);
+    child
+        .leadingAnchor()
+        .constraintEqualToAnchor(&parent.leadingAnchor())
+        .setActive(true);
+    child
+        .trailingAnchor()
+        .constraintEqualToAnchor(&parent.trailingAnchor())
+        .setActive(true);
+    child
+        .topAnchor()
+        .constraintEqualToAnchor(top)
+        .setActive(true);
+    child
+        .bottomAnchor()
+        .constraintEqualToAnchor_constant(&parent.bottomAnchor(), -bottom)
+        .setActive(true);
+}
+
+/// Fades a view up from transparent; an instant swap when the user asks for reduced motion.
+fn fade_in(view: &NSView, seconds: f64) {
+    if NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() {
+        view.setAlphaValue(1.0);
+        return;
+    }
+    view.setAlphaValue(0.0);
+    let changes = RcBlock::new(|context: NonNull<NSAnimationContext>| {
+        // AppKit passes the current, valid animation context.
+        unsafe { context.as_ref() }.setDuration(seconds);
+        view.animator().setAlphaValue(1.0);
+    });
+    NSAnimationContext::runAnimationGroup(&changes);
+}
+
+/// The window's paper ground: warm grey-white in light mode, lacquer in dark mode.
+fn paper() -> Retained<NSColor> {
+    dynamic((0.969, 0.965, 0.949), (0.090, 0.086, 0.082))
+}
+
+/// 쪽빛 indigo, used only for the selected view and the status chip.
+/// Indigo deep enough under the segment's white label in both modes (>4.5:1).
+fn segment_indigo() -> Retained<NSColor> {
+    dynamic((0.184, 0.294, 0.486), (0.290, 0.408, 0.651))
+}
+
+fn indigo() -> Retained<NSColor> {
+    dynamic((0.184, 0.294, 0.486), (0.427, 0.557, 0.808))
+}
+
+/// Lattice brown for the empty window's mark.
+fn lattice() -> Retained<NSColor> {
+    dynamic((0.369, 0.322, 0.282), (0.651, 0.604, 0.557))
+}
+
+fn dynamic(light: (f64, f64, f64), dark: (f64, f64, f64)) -> Retained<NSColor> {
+    let srgb = |(r, g, b): (f64, f64, f64)| -> &'static NSColor {
+        // Leaked once per colour so the provider can hand back pointers that stay valid.
+        Box::leak(Box::new(NSColor::colorWithSRGBRed_green_blue_alpha(
+            r, g, b, 1.0,
+        )))
+    };
+    let (light, dark) = (srgb(light), srgb(dark));
+    let provider = RcBlock::new(move |appearance: NonNull<NSAppearance>| {
+        // AppKit passes the appearance it is resolving the colour for.
+        let names =
+            unsafe { NSArray::from_slice(&[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) };
+        let best = unsafe { appearance.as_ref() }.bestMatchFromAppearancesWithNames(&names);
+        let is_dark = best.is_some_and(|name| unsafe { &*name == NSAppearanceNameDarkAqua });
+        NonNull::from(if is_dark { dark } else { light })
+    });
+    // The provider returns pointers to the leaked colours above, which live for the process.
+    unsafe { NSColor::colorWithName_dynamicProvider(None, &provider) }
 }

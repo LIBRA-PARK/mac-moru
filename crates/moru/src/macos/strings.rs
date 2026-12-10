@@ -44,6 +44,7 @@ pub(super) struct Strings {
     pub light: &'static str,
     pub dark: &'static str,
     pub restart_note: &'static str,
+    pub binary: &'static str,
     pub bytes: fn(u64) -> String,
     pub cannot_open: fn(&str) -> String,
     pub page_range: fn(u64) -> String,
@@ -85,7 +86,8 @@ pub(super) static KOREAN: Strings = Strings {
     light: "라이트",
     dark: "다크",
     restart_note: "Moru를 다시 실행하면 적용됩니다.",
-    bytes: |n| format!("{n}바이트"),
+    binary: "바이너리",
+    bytes: |n| format!("{}바이트", grouped(n)),
     cannot_open: |name| format!("‘{name}’ 파일을 열 수 없습니다"),
     page_range: |n| format!("1에서 {n} 사이의 페이지 번호를 입력하세요."),
 };
@@ -126,7 +128,8 @@ pub(super) static ENGLISH: Strings = Strings {
     light: "Light",
     dark: "Dark",
     restart_note: "Restart Moru to apply.",
-    bytes: |n| format!("{n} bytes"),
+    binary: "Binary",
+    bytes: |n| format!("{} bytes", grouped(n)),
     cannot_open: |name| format!("Can’t open “{name}”"),
     page_range: |n| format!("Enter a page number from 1 to {n}."),
 };
@@ -169,6 +172,19 @@ fn error_text_in(err: &io::Error, s: &Strings) -> String {
         .map_or(text, |(_, translated)| (*translated).to_owned())
 }
 
+/// Thousands separators, which read the same in Korean and English.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,6 +193,8 @@ mod tests {
     fn formats_values_in_each_language() {
         assert_eq!((KOREAN.bytes)(5), "5바이트");
         assert_eq!((ENGLISH.bytes)(5), "5 bytes");
+        assert_eq!((KOREAN.bytes)(25_893), "25,893바이트");
+        assert_eq!((ENGLISH.bytes)(1_234_567), "1,234,567 bytes");
         assert!((ENGLISH.cannot_open)("a.md").contains("a.md"));
     }
 
