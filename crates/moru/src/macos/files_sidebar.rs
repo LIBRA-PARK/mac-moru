@@ -3,6 +3,7 @@ use super::sftp::{self, Change, Entry, Kind, Listing};
 use super::ssh::Host;
 use super::ssh_editor::symbol_button;
 use super::strings::strings;
+use super::terminal_pane::TerminalPane;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
@@ -60,6 +61,8 @@ struct Views {
     connection: Retained<NSTextField>,
     destination: Retained<NSTextField>,
     reconnect: Retained<NSButton>,
+    /// 내장 터미널 세션이 있을 때만 보입니다.
+    show_terminal: Retained<NSButton>,
     path: Retained<NSTextField>,
     table: Retained<NSTableView>,
     status: Retained<NSTextField>,
@@ -72,6 +75,7 @@ struct Views {
 
 pub(super) struct State {
     views: OnceCell<Views>,
+    terminal: Retained<TerminalPane>,
     host: RefCell<Option<Host>>,
     path: RefCell<String>,
     entries: RefCell<Vec<Entry>>,
@@ -148,8 +152,14 @@ define_class!(
                 s.files_disconnect,
             ) {
                 sftp::disconnect(&host);
+                self.ivars().terminal.close(&host.id);
                 self.hide();
             }
+        }
+
+        #[unsafe(method(toggleTerminal:))]
+        fn toggle_terminal(&self, _: Option<&AnyObject>) {
+            self.ivars().terminal.toggle();
         }
 
         #[unsafe(method(openEntry:))]
@@ -230,10 +240,12 @@ impl FilesSidebar {
         window: Retained<NSWindow>,
         pane: Retained<NSView>,
         bar: Retained<NSView>,
+        terminal: Retained<TerminalPane>,
     ) -> Retained<Self> {
         let (sender, receiver) = channel();
         let this = Self::alloc(mtm).set_ivars(State {
             views: OnceCell::new(),
+            terminal,
             host: RefCell::default(),
             path: RefCell::default(),
             entries: RefCell::default(),
@@ -320,6 +332,8 @@ impl FilesSidebar {
             views.pane.setHidden(false);
         }
         views.bar.setHidden(false);
+        let terminal = &self.ivars().terminal;
+        views.show_terminal.setHidden(!terminal.has_session());
         if self.ivars().heartbeat.borrow().is_none() {
             // 대상인 이 객체는 checkConnection:을 구현합니다.
             let timer = unsafe {
@@ -335,7 +349,10 @@ impl FilesSidebar {
         }
         // 앱을 앞으로 가져오지 않으므로 터미널의 포커스는 그대로입니다.
         views.window.makeKeyAndOrderFront(None);
-        views.window.makeFirstResponder(Some(&views.table));
+        // 터미널에 입력하는 중에는 포커스를 가져오지 않습니다.
+        if !terminal.is_visible() {
+            views.window.makeFirstResponder(Some(&views.table));
+        }
     }
 
     fn hide(&self) {
@@ -827,6 +844,7 @@ impl FilesSidebar {
         };
         let reconnect = on_bar(s.files_reconnect, sel!(refreshFiles:));
         let disconnect = on_bar(s.files_disconnect, sel!(disconnectServer:));
+        let show_terminal = on_bar(s.terminal_toggle, sel!(toggleTerminal:));
 
         let truncating = |label: &NSTextField, mode: NSLineBreakMode| {
             label.setLineBreakMode(mode);
@@ -898,6 +916,7 @@ impl FilesSidebar {
             &spacer(),
             &spinner,
             &status,
+            &show_terminal,
             &reconnect,
             &disconnect,
         ]);
@@ -964,6 +983,7 @@ impl FilesSidebar {
             connection,
             destination,
             reconnect,
+            show_terminal,
             path,
             table: Retained::into_super(table),
             status,

@@ -2,6 +2,7 @@ use super::settings::{LanguageChoice, Settings, Theme, MAX_FONT_SIZE, MIN_FONT_S
 use super::strings::strings;
 use super::{ssh_store, terminal, Delegate};
 use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
 use objc2::{sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSButton, NSColor, NSControl, NSControlStateValueOff, NSControlStateValueOn, NSFont,
@@ -27,8 +28,10 @@ pub(super) struct SettingsWindow {
     remote_images: Retained<NSButton>,
     restart_note: Retained<NSGridRow>,
     terminal: Retained<NSPopUpButton>,
-    /// `terminal` 팝업의 항목별 번들 식별자. 첫 항목(빈 값)은 시스템 기본값입니다.
+    /// `terminal` 팝업의 항목별 값. 내장 터미널, 시스템 기본값(빈 값), 설치된 앱 순서입니다.
     terminal_ids: Vec<&'static str>,
+    pub shell: Retained<NSTextField>,
+    pub terminal_font: Retained<NSTextField>,
 }
 
 impl SettingsWindow {
@@ -58,7 +61,8 @@ impl SettingsWindow {
             usize::from(settings.markdown_preview),
         );
 
-        let (mut terminal_ids, mut titles) = (vec![""], vec![s.terminal_default]);
+        let mut terminal_ids = vec![terminal::BUILTIN, ""];
+        let mut titles = vec![s.terminal_builtin, s.terminal_default];
         for (id, name) in terminal::installed() {
             terminal_ids.push(id);
             titles.push(name);
@@ -68,6 +72,22 @@ impl SettingsWindow {
         let terminal_popup = popup(&titles, selected.unwrap_or(0));
         // Delegate implements changeTerminal: with the single sender argument.
         unsafe { terminal_popup.setAction(Some(sel!(changeTerminal:))) };
+
+        // 내장 터미널의 글자 입력란. 비워 두면 `placeholder`처럼 동작합니다.
+        let field = |value: &str, placeholder: &str| {
+            let field = NSTextField::textFieldWithString(&NSString::from_str(value), mtm);
+            field.setPlaceholderString(Some(&NSString::from_str(placeholder)));
+            field
+                .widthAnchor()
+                .constraintEqualToConstant(220.0)
+                .setActive(true);
+            // 대리자는 앱이 끝날 때까지 살아 있습니다.
+            unsafe { field.setDelegate(Some(ProtocolObject::from_ref(delegate))) };
+            field
+        };
+        let fallback = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_owned());
+        let shell = field(&ssh_store::shell(), &fallback);
+        let terminal_font = field(&ssh_store::font(), "JetBrainsMono Nerd Font");
 
         let font_size = NSStepper::new(mtm);
         font_size.setMinValue(MIN_FONT_SIZE);
@@ -126,7 +146,14 @@ impl SettingsWindow {
             ],
         );
 
-        let ssh = form(mtm, &[[&label(s.terminal), &terminal_popup]]);
+        let ssh = form(
+            mtm,
+            &[
+                [&label(s.terminal), &terminal_popup],
+                [&label(s.shell), &shell],
+                [&label(s.terminal_font), &terminal_font],
+            ],
+        );
 
         let tabs = NSTabViewController::new(mtm);
         tabs.setTabStyle(NSTabViewControllerTabStyle::Toolbar);
@@ -153,6 +180,8 @@ impl SettingsWindow {
             restart_note,
             terminal: terminal_popup,
             terminal_ids,
+            shell,
+            terminal_font,
         }
     }
 
@@ -181,7 +210,7 @@ impl SettingsWindow {
         }
     }
 
-    /// 선택한 터미널의 번들 식별자.
+    /// 선택한 터미널.
     pub fn terminal(&self) -> &'static str {
         usize::try_from(self.terminal.indexOfSelectedItem())
             .ok()

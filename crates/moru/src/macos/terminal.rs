@@ -1,4 +1,5 @@
 //! 설치된 터미널 앱을 찾고, 그 앱에서 스크립트를 실행합니다.
+//! 내장 터미널은 `terminal_pane`이 맡습니다.
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::NSString;
 use std::fs::{self, OpenOptions};
@@ -15,6 +16,9 @@ enum Launch {
     /// 앱을 새로 띄우며 실행할 명령을 인자로 넘깁니다.
     Arguments(&'static [&'static str]),
 }
+
+/// 외부 앱 대신 Moru 창 안에서 접속합니다.
+pub(super) const BUILTIN: &str = "builtin";
 
 const KNOWN: [(&str, &str, Launch); 6] = [
     ("com.apple.Terminal", "Terminal", Launch::Document),
@@ -62,7 +66,7 @@ fn open_arguments(bundle_id: &str, script: &str) -> Vec<String> {
     }
 }
 
-fn write_script(contents: &str) -> io::Result<PathBuf> {
+pub(super) fn write_script(contents: &str) -> io::Result<PathBuf> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());

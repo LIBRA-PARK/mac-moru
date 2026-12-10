@@ -3,6 +3,7 @@ mod file;
 mod files_sidebar;
 mod markdown;
 mod menu;
+mod pty;
 mod settings;
 mod settings_window;
 mod sftp;
@@ -13,6 +14,7 @@ mod ssh_store;
 mod ssh_window;
 mod strings;
 mod terminal;
+mod terminal_pane;
 mod window;
 
 use self::file::{Mode, OpenFile};
@@ -21,14 +23,16 @@ use self::markdown::Navigation;
 use self::settings_window::SettingsWindow;
 use self::ssh_window::SshWindow;
 use self::strings::{error_text, strings};
+use self::terminal_pane::TerminalPane;
 use self::window::ReaderWindow;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
 use objc2_app_kit::NSWorkspace;
 use objc2_app_kit::{
-    NSAlert, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
-    NSModalResponseOK, NSOpenPanel, NSSplitView, NSSplitViewDelegate,
+    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy,
+    NSApplicationDelegate, NSApplicationTerminateReply, NSControlTextEditingDelegate,
+    NSModalResponseOK, NSOpenPanel, NSSplitView, NSSplitViewDelegate, NSTextFieldDelegate,
 };
 use objc2_foundation::{
     MainThreadMarker, NSInteger, NSNotification, NSObject, NSObjectProtocol, NSString, NSURL,
@@ -45,6 +49,7 @@ struct State {
     settings_window: OnceCell<SettingsWindow>,
     file: RefCell<Option<OpenFile>>,
     ssh_window: OnceCell<Retained<SshWindow>>,
+    terminal: OnceCell<Retained<TerminalPane>>,
 }
 
 define_class!(
@@ -76,6 +81,27 @@ define_class!(
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
         fn quit_after_close(&self, _: &NSApplication) -> bool { true }
 
+        // 내장 터미널의 세션은 앱과 함께 끝나므로 먼저 묻습니다.
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn should_terminate(&self, _: &NSApplication) -> NSApplicationTerminateReply {
+            if !self.ivars().terminal.get().is_some_and(|t| t.is_running()) {
+                return NSApplicationTerminateReply::TerminateNow;
+            }
+            let s = strings();
+            let alert = NSAlert::new(self.mtm());
+            alert.setMessageText(&NSString::from_str(s.terminal_quit_title));
+            alert.setInformativeText(&NSString::from_str(s.terminal_quit_message));
+            alert.addButtonWithTitle(&NSString::from_str(s.quit));
+            alert.addButtonWithTitle(&NSString::from_str(s.cancel));
+            if alert.runModal() == NSAlertFirstButtonReturn {
+                NSApplicationTerminateReply::TerminateNow
+            } else {
+                // 창을 닫아서 온 경우에는 다시 보여 줍니다.
+                self.ui().window.makeKeyAndOrderFront(None);
+                NSApplicationTerminateReply::TerminateCancel
+            }
+        }
+
         // 유지하던 연결을 정리하고, 열어 보려고 내려받은 원격 파일을 남기지 않습니다.
         // 열려 있는 터미널 세션은 끊지 않습니다.
         #[unsafe(method(applicationWillTerminate:))]
@@ -86,6 +112,19 @@ define_class!(
             sftp::clear_cache();
         }
     }
+
+    unsafe impl NSControlTextEditingDelegate for Delegate {
+        // 설정의 셸 경로와 터미널 글꼴 입력란만 이 객체를 대리자로 씁니다.
+        #[unsafe(method(controlTextDidChange:))]
+        fn terminal_fields_changed(&self, _: &NSNotification) {
+            if let Some(panel) = self.ivars().settings_window.get() {
+                ssh_store::set_shell(&panel.shell.stringValue().to_string());
+                ssh_store::set_font(&panel.terminal_font.stringValue().to_string());
+            }
+        }
+    }
+
+    unsafe impl NSTextFieldDelegate for Delegate {}
 
     unsafe impl NSSplitViewDelegate for Delegate {
         // 숨긴 사이드바의 구분선이 창 왼쪽 끝에 선으로 남지 않게 합니다.
@@ -167,10 +206,18 @@ define_class!(
                         ui.window.clone(),
                         ui.sidebar.clone(),
                         ui.status_bar.clone(),
+                        self.terminal().clone(),
                     );
-                    SshWindow::new(self.mtm(), sidebar)
+                    SshWindow::new(self.mtm(), sidebar, self.terminal().clone())
                 })
                 .show();
+        }
+
+        #[unsafe(method(toggleTerminal:))]
+        fn toggle_terminal(&self, _: Option<&AnyObject>) {
+            if let Some(terminal) = self.ivars().terminal.get() {
+                terminal.toggle();
+            }
         }
 
         #[unsafe(method(changeTerminal:))]
@@ -250,11 +297,23 @@ impl Delegate {
         })
     }
 
+    fn terminal(&self) -> &Retained<TerminalPane> {
+        self.ivars().terminal.get_or_init(|| {
+            let ui = self.ui();
+            let (slot, behind) = ui.terminal_parts();
+            TerminalPane::new(self.mtm(), ui.window.clone(), slot, behind)
+        })
+    }
+
     fn open(&self, url: Retained<NSURL>) -> bool {
         let name = url.lastPathComponent().unwrap_or_default();
         match OpenFile::open(url) {
             Ok(file) => {
                 let ui = self.ui();
+                // 파일을 열면 터미널 대신 파일 보기를 보여 줍니다.
+                if let Some(terminal) = self.ivars().terminal.get() {
+                    terminal.hide();
+                }
                 ui.opened(&file, &name);
                 *self.ivars().file.borrow_mut() = Some(file);
                 ui.window.makeKeyAndOrderFront(None);

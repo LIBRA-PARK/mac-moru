@@ -202,7 +202,7 @@ pub(super) fn arguments(host: &Host, home: &str) -> Vec<String> {
     args
 }
 
-fn quote(text: &str) -> String {
+pub(super) fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 

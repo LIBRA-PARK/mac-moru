@@ -41,6 +41,8 @@ pub(super) struct ReaderWindow {
     pub sidebar: Retained<NSView>,
     /// 창 아래의 연결 상태바. 접속하기 전에는 숨깁니다.
     pub status_bar: Retained<NSView>,
+    /// 내장 터미널이 들어갈 칸. 파일 보기 위에 놓이며 접속하기 전에는 숨깁니다.
+    terminal_slot: Retained<NSView>,
     welcome: Retained<NSStackView>,
     reader: Retained<NSView>,
     modes: Retained<NSSegmentedControl>,
@@ -235,10 +237,15 @@ impl ReaderWindow {
             .constraintEqualToAnchor(&reader.bottomAnchor())
             .setActive(true);
 
+        let terminal_slot = NSView::new(mtm);
+        fill(&root, &terminal_slot, 0.0, 0.0);
+        terminal_slot.setHidden(true);
+
         Self {
             window,
             sidebar,
             status_bar,
+            terminal_slot,
             welcome,
             reader,
             modes,
@@ -258,6 +265,15 @@ impl ReaderWindow {
             previous,
             next,
         }
+    }
+
+    /// 터미널을 넣을 칸과, 터미널을 보이는 동안 숨길 화면.
+    pub fn terminal_parts(&self) -> (Retained<NSView>, [Retained<NSView>; 2]) {
+        let welcome: &NSView = &self.welcome;
+        (
+            self.terminal_slot.clone(),
+            [welcome.retain(), self.reader.clone()],
+        )
     }
 
     pub fn mode(&self) -> Mode {

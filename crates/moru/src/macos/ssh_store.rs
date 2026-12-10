@@ -1,10 +1,13 @@
 //! 접속 정보는 사용자 기본값에, 비밀번호와 키 암호는 macOS 키체인에 보관합니다.
 use super::ssh::{self, Host};
+use super::terminal::BUILTIN;
 use objc2_foundation::{NSString, NSUserDefaults};
 use security_framework::passwords;
 
 const HOSTS: &str = "sshHosts";
 const TERMINAL: &str = "sshTerminal";
+const SHELL: &str = "sshShell";
+const FONT: &str = "sshFont";
 const SERVICE: &str = "app.moru.viewer.ssh";
 /// 키체인에 항목이 없을 때의 오류 코드(errSecItemNotFound).
 const NOT_FOUND: i32 = -25300;
@@ -31,13 +34,39 @@ pub(super) fn save(hosts: &[Host]) {
     set_text(HOSTS, &ssh::encode(hosts));
 }
 
-/// 선택한 터미널의 번들 식별자. 비어 있으면 시스템 기본값입니다.
+/// 선택한 터미널. 고른 적이 없으면 내장 터미널이고, 비어 있으면 시스템 기본 앱입니다.
 pub(super) fn terminal() -> String {
-    text(TERMINAL).unwrap_or_default()
+    text(TERMINAL).unwrap_or_else(|| BUILTIN.to_owned())
 }
 
 pub(super) fn set_terminal(bundle_id: &str) {
     set_text(TERMINAL, bundle_id);
+}
+
+/// 사용자가 지정한 셸 경로. 비어 있으면 로그인 셸을 씁니다.
+pub(super) fn shell() -> String {
+    text(SHELL).unwrap_or_default()
+}
+
+pub(super) fn set_shell(path: &str) {
+    set_text(SHELL, path.trim());
+}
+
+/// 내장 터미널에서 실행할 셸.
+pub(super) fn login_shell() -> String {
+    Some(shell())
+        .filter(|path| !path.is_empty())
+        .or_else(|| std::env::var("SHELL").ok())
+        .unwrap_or_else(|| "/bin/zsh".to_owned())
+}
+
+/// 내장 터미널에서 먼저 쓸 글꼴 이름.
+pub(super) fn font() -> String {
+    text(FONT).unwrap_or_default()
+}
+
+pub(super) fn set_font(name: &str) {
+    set_text(FONT, name.trim());
 }
 
 pub(super) fn secret(id: &str) -> Result<Vec<u8>, String> {
