@@ -105,6 +105,8 @@ impl ReaderWindow {
             view.setHidden(true);
         }
         let markdown_view = markdown_view(mtm, scroll.frame());
+        // The delegate outlives the window and implements the navigation policy method.
+        unsafe { markdown_view.setNavigationDelegate(Some(ProtocolObject::from_ref(delegate))) };
         fill(&reader, &markdown_view, HEADER_HEIGHT, FOOTER_HEIGHT);
         markdown_view.setHidden(true);
 

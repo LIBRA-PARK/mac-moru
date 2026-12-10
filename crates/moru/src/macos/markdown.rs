@@ -28,6 +28,11 @@ pub(super) fn render_html(source: &str) -> String {
     )
 }
 
+/// Whether a clicked link leaves the rendered document (anything but an anchor within it).
+pub(super) fn is_external_link(target: &str, document: &str) -> bool {
+    target.split('#').next() != document.split('#').next()
+}
+
 const STYLE: &str = "
 :root { color-scheme: light dark; }
 body { font: 15px/1.6 -apple-system, sans-serif; max-width: 860px; margin: 0 auto; padding: 20px 28px;
@@ -80,6 +85,13 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_file(&self.0);
         }
+    }
+
+    #[test]
+    fn same_document_anchor_is_not_external() {
+        assert!(!is_external_link("file:///a/b/#sec", "file:///a/b/"));
+        assert!(is_external_link("https://example.com/", "file:///a/b/"));
+        assert!(is_external_link("file:///a/b/other.md", "file:///a/b/"));
     }
 
     #[test]

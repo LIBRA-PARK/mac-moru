@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 moru-reader = { path = "../reader" }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 objc2 = "0.6.5"
@@ -13,11 +14,11 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSColor", "NSControl", "NSFont", "NSFontDescriptor", "NSGraphics", "NSImage", "NSImageView",
     "NSLayoutAnchor", "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSOpenPanel",
     "NSPanel", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScrollView", "NSSegmentedControl",
-    "NSStackView", "NSUserInterfaceLayout", "objc2-core-foundation", "NSText", "NSTextContainer", "NSTextField", "NSTextView", "NSView", "NSWindow"
+    "NSStackView", "NSUserInterfaceLayout", "objc2-core-foundation", "NSText", "NSTextContainer", "NSTextField", "NSTextView", "NSView", "NSWindow", "NSWorkspace"
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
-    "std", "NSArray", "NSGeometry", "NSNotification", "NSObject", "NSString", "NSURL"
+    "std", "NSArray", "NSGeometry", "NSNotification", "NSObject", "NSString", "NSURL", "NSURLRequest"
 ] }
 objc2-quick-look-ui = { version = "0.3.2", default-features = false, features = ["std", "QLPreviewItem", "QLPreviewView", "objc2-app-kit"] }
-objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-app-kit", "objc2-core-foundation", "WKNavigation", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-app-kit", "objc2-core-foundation", "block2", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences"] }
 objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType", "UTCoreTypes"] }

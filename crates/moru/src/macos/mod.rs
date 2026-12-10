@@ -8,12 +8,16 @@ use self::window::ReaderWindow;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
+use objc2_app_kit::NSWorkspace;
 use objc2_app_kit::{
     NSAlert, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
     NSModalResponseOK, NSOpenPanel,
 };
 use objc2_foundation::{
     ns_string, MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSString, NSURL,
+};
+use objc2_web_kit::{
+    WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType, WKWebView,
 };
 use std::cell::{OnceCell, RefCell};
 
@@ -51,6 +55,35 @@ define_class!(
 
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
         fn quit_after_close(&self, _: &NSApplication) -> bool { true }
+    }
+
+    unsafe impl WKNavigationDelegate for Delegate {
+        #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+        fn decide_navigation(
+            &self,
+            web_view: &WKWebView,
+            action: &WKNavigationAction,
+            decision: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy)>,
+        ) {
+            // Clicked links open in their default app; the rendered document itself still loads.
+            let target = unsafe { action.request().URL() };
+            let external = unsafe { action.navigationType() } == WKNavigationType::LinkActivated
+                && target.as_deref().is_some_and(|url| {
+                    let document = unsafe { web_view.URL() }
+                        .and_then(|url| url.absoluteString())
+                        .unwrap_or_default();
+                    let target = url.absoluteString().unwrap_or_default();
+                    markdown::is_external_link(&target.to_string(), &document.to_string())
+                });
+            if external {
+                if let Some(url) = &target {
+                    NSWorkspace::sharedWorkspace().openURL(url);
+                }
+                decision.call((WKNavigationActionPolicy::Cancel,));
+            } else {
+                decision.call((WKNavigationActionPolicy::Allow,));
+            }
+        }
     }
 
     impl Delegate {
