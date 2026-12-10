@@ -44,14 +44,32 @@ open dist/Moru.app
 - 비밀번호와 키 암호는 macOS 키체인(`app.moru.viewer.ssh`)에, 나머지 접속 정보는 사용자 기본값에 저장합니다. 키 파일은 복사하지 않고 경로만 기억합니다.
 - 인증 방식은 **비밀번호**와 **키 파일** 중에서 고릅니다. 방식을 바꿔 저장하면 이전에 저장한 비밀번호나 키 암호는 삭제합니다. 다른 질문(처음 접속할 때의 호스트 키 확인, 인증 코드 등)은 터미널에서 직접 답합니다.
 - 자동 입력에는 OpenSSH 8.4 이상이 필요합니다. 그보다 낮으면 터미널에서 직접 입력합니다.
-- **최근 접속**은 터미널을 연 시각이며, 접속 성공 여부는 아직 확인하지 않습니다.
+- **최근 접속**은 접속 성공 여부와 관계없이 터미널을 연 시각입니다.
 - 직접 빌드한 앱은 다시 빌드할 때마다 서명이 바뀌어, 저장한 비밀번호를 처음 쓸 때 키체인이 접근 허용을 묻습니다.
+
+## 원격 파일 (SFTP)
+
+터미널 접속에 성공하고 서버가 SFTP를 지원하면 파일 목록 창이 자동으로 열립니다(접속 시작 후 3분 안). 터미널 없이 보려면 목록에서 카드의 **파일** 버튼이나 **⌘↩**를 누르세요.
+
+| 동작 | 방법 |
+| --- | --- |
+| 폴더 이동 / 파일 열어 보기 | 더블 클릭, Return |
+| 상위 폴더 / 새로 고침 | ⌘↑ / ⌘R |
+| 올리기 / 새 폴더 | ⌘U / ⌘N |
+| 내려받기 / 이름 바꾸기 / 삭제 | ⌘S / ⌘E / ⌘⌫ |
+
+- macOS의 `/usr/bin/sftp`를 사용합니다. 터미널이 접속해 있으면 그 연결을 함께 써서 다시 인증하지 않습니다. 터미널을 닫으면 저장한 비밀번호나 암호 없는 키로 직접 접속하며, 처음 접속하는 서버는 터미널에서 호스트 키를 먼저 확인해야 합니다.
+- 연결 공유를 위해 `~/.ssh/moru-*` 소켓을 만듭니다.
+- 열어 보는 파일은 임시 폴더에 내려받아 Moru의 파일 보기로 열고, 앱을 끝낼 때 지웁니다. 100 MB가 넘으면 먼저 확인합니다.
+- 삭제는 되돌릴 수 없으며 파일과 **빈 폴더**만 삭제합니다. 올릴 때 같은 이름의 파일이 있으면 덮어쓸지 묻고, 이름 바꾸기는 이미 있는 이름을 거절합니다.
+- 진행률 표시와 작업 취소는 아직 없습니다. 폴더는 내려받을 수 있지만 올릴 수는 없습니다.
 
 ## 모듈과 확장
 
 - [moru-reader](crates/reader/src/lib.rs)는 Rust 표준 라이브러리만 사용합니다. [document.rs](crates/reader/src/document.rs)가 읽기 전용 파일 핸들과 페이지 범위를 관리하고, [text.rs](crates/reader/src/text.rs)와 [hex.rs](crates/reader/src/hex.rs)가 바이트를 표시할 문자열로 바꿉니다.
 - [moru](crates/moru/src/macos/mod.rs)는 AppKit 이벤트를 처리합니다. [file.rs](crates/moru/src/macos/file.rs)가 열린 문서와 기본 보기 방식을 관리하고, [window.rs](crates/moru/src/macos/window.rs)가 현재 페이지나 Quick Look 미리보기를 표시합니다. [markdown.rs](crates/moru/src/macos/markdown.rs)는 마크다운을 HTML로 바꿔 웹뷰 미리보기에 넘깁니다.
 - SSH는 [ssh.rs](crates/moru/src/macos/ssh.rs)(접속 정보와 명령), [ssh_store.rs](crates/moru/src/macos/ssh_store.rs)(저장), [ssh_window.rs](crates/moru/src/macos/ssh_window.rs)(목록), [ssh_card.rs](crates/moru/src/macos/ssh_card.rs)(카드), [ssh_editor.rs](crates/moru/src/macos/ssh_editor.rs)(편집 시트), [terminal.rs](crates/moru/src/macos/terminal.rs)(터미널 실행), [askpass.rs](crates/moru/src/macos/askpass.rs)(비밀번호 전달)로 나뉩니다.
+- 원격 파일은 [sftp.rs](crates/moru/src/macos/sftp.rs)(명령 실행과 목록 해석)와 [files_window.rs](crates/moru/src/macos/files_window.rs)(목록 창)가 담당합니다.
 - 새 포맷을 직접 해석할 때는 `moru-reader`의 `Page::bytes()`를 입력으로 사용하는 디코더를 추가하고 앱에서 해당 보기를 선택하도록 연결합니다. macOS 전용 프레임워크는 데스크톱 크레이트에서만 참조합니다.
 
 ## 검증
