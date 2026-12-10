@@ -48,6 +48,12 @@ pub(super) fn install(app: &NSApplication, delegate: &Delegate) {
             ns_string!("K"),
         );
         ssh.setTarget(Some(delegate));
+        let toggle = file.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.terminal_toggle),
+            Some(sel!(toggleTerminal:)),
+            ns_string!("t"),
+        );
+        toggle.setTarget(Some(delegate));
         file.addItemWithTitle_action_keyEquivalent(
             &NSString::from_str(s.close_window),
             Some(sel!(performClose:)),

@@ -60,6 +60,7 @@ name = "moru"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "libc",
  "moru-reader",
  "objc2",
  "objc2-app-kit",

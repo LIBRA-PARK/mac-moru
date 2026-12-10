@@ -4,6 +4,7 @@ use super::ssh::{self, Host, SecretChange};
 use super::ssh_card;
 use super::ssh_editor::{symbol_button, Editor};
 use super::strings::strings;
+use super::terminal_pane::TerminalPane;
 use super::{sftp, ssh_store, terminal};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
@@ -42,6 +43,7 @@ pub(super) struct State {
     /// 펼친 카드의 항목 식별자. 한 번에 하나만 펼칩니다.
     expanded: RefCell<Option<String>>,
     files: OnceCell<Retained<FilesSidebar>>,
+    terminal: OnceCell<Retained<TerminalPane>>,
     /// 열려 있는 편집 시트.
     editor: RefCell<Option<Editor>>,
 }
@@ -199,13 +201,18 @@ define_class!(
 );
 
 impl SshWindow {
-    pub fn new(mtm: MainThreadMarker, files: Retained<FilesSidebar>) -> Retained<Self> {
+    pub fn new(
+        mtm: MainThreadMarker,
+        files: Retained<FilesSidebar>,
+        terminal: Retained<TerminalPane>,
+    ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(State::default());
         // NSObject의 지정 초기화 메서드는 인자가 없습니다.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         let views = this.build();
         let _ = this.ivars().views.set(views);
         let _ = this.ivars().files.set(files);
+        let _ = this.ivars().terminal.set(terminal);
         this
     }
 
@@ -280,6 +287,10 @@ impl SshWindow {
 
     fn files(&self) -> &FilesSidebar {
         self.ivars().files.get().expect("new에서 넣습니다")
+    }
+
+    fn terminal(&self) -> &TerminalPane {
+        self.ivars().terminal.get().expect("new에서 넣습니다")
     }
 
     /// 바뀌거나 지운 접속 정보의 연결은 다시 쓰지 않습니다.
@@ -590,13 +601,18 @@ impl SshWindow {
     fn connect_selected(&self) {
         let Some(host) = self.selected() else { return };
         let s = strings();
-        let home = std::env::var("HOME").unwrap_or_default();
-        let result = std::env::current_exe().and_then(|exe| {
-            let script = ssh::script(&host, &home, &exe.to_string_lossy(), s.ssh_failed);
-            terminal::run(&ssh_store::terminal(), &script)
-        });
+        let chosen = ssh_store::terminal();
+        let result = if chosen == terminal::BUILTIN {
+            self.terminal().start(&host)
+        } else {
+            let home = std::env::var("HOME").unwrap_or_default();
+            std::env::current_exe().and_then(|exe| {
+                let script = ssh::script(&host, &home, &exe.to_string_lossy(), s.ssh_failed);
+                terminal::run(&chosen, &script).map(|()| true)
+            })
+        };
         match result {
-            Ok(()) => {
+            Ok(true) => {
                 let mut hosts = ssh_store::load();
                 if let Some(saved) = hosts.iter_mut().find(|h| h.id == host.id) {
                     saved.last_used = now().as_secs();
@@ -606,6 +622,8 @@ impl SshWindow {
                 // 접속에 성공하고 SFTP를 지원하면 파일 목록을 엽니다.
                 self.files().watch(host);
             }
+            // 진행 중인 세션을 두기로 했습니다.
+            Ok(false) => {}
             Err(error) => self.alert(s.ssh_cannot_launch, &error.to_string()),
         }
     }
