@@ -34,22 +34,26 @@ open dist/Moru.app
 | 마크다운 파일 처음 보기 | 텍스트, 미리보기 | 다음에 여는 파일부터 |
 | 텍스트 글꼴 크기 | 10–30pt | 바로 |
 | 원격 이미지 불러오기 (https) | 켜기, 끄기 | 바로 |
-| SSH 터미널 | 시스템 기본값, 설치된 터미널 | 다음 접속부터 |
+| SSH 터미널 | Moru 내장(기본), 시스템 기본값, 설치된 터미널 | 다음 접속부터 |
+| SSH 셸 (내장 터미널) | 비우면 로그인 셸, 또는 셸 경로 | 다음 접속부터 |
+| SSH 터미널 글꼴 (내장 터미널) | 비우면 설치된 Nerd Font, 또는 글꼴 이름 | 다음 접속부터 |
 
 ## SSH 접속
 
 **파일 → SSH 접속…** 또는 **⇧⌘K**로 목록을 엽니다. **⌘N**으로 접속 정보를 추가하고, **⌘E**로 편집하며, **⌘⌫**로 삭제합니다. 검색창에서 방향키로 고른 뒤 Return(또는 더블 클릭)으로 접속합니다. **→**나 카드의 **›**로 카드를 펼치면 인증 방식과 포트를 확인하고 접속·편집·삭제할 수 있으며, **←**로 접습니다. 최근에 접속한 항목이 위에 옵니다.
 
-- 접속은 설정에서 고른 외부 터미널에서 `/usr/bin/ssh`로 실행합니다. `~/.ssh/config`의 설정과 별칭도 적용됩니다. Terminal.app과 Ghostty에서 확인했고, iTerm, kitty, Alacritty, WezTerm은 설치되어 있으면 선택할 수 있지만 아직 확인하지 않았습니다. Ghostty는 접속할 때마다 새 인스턴스를 띄웁니다.
+- 접속은 기본으로 Moru 창 안의 **내장 터미널**에서 `/usr/bin/ssh`로 실행합니다. 설정에서 외부 터미널을 고를 수도 있습니다. `~/.ssh/config`의 설정과 별칭도 적용됩니다. 외부 터미널은 Terminal.app과 Ghostty에서 확인했고, iTerm, kitty, Alacritty, WezTerm은 설치되어 있으면 선택할 수 있지만 아직 확인하지 않았습니다. Ghostty는 접속할 때마다 새 인스턴스를 띄웁니다.
 - 비밀번호와 키 암호는 macOS 키체인(`app.moru.viewer.ssh`)에, 나머지 접속 정보는 사용자 기본값에 저장합니다. 키 파일은 복사하지 않고 경로만 기억합니다.
 - 인증 방식은 **비밀번호**와 **키 파일** 중에서 고릅니다. 방식을 바꿔 저장하면 이전에 저장한 비밀번호나 키 암호는 삭제합니다. 다른 질문(처음 접속할 때의 호스트 키 확인, 인증 코드 등)은 터미널에서 직접 답합니다.
 - 자동 입력에는 OpenSSH 8.4 이상이 필요합니다. 그보다 낮으면 터미널에서 직접 입력합니다.
+- 내장 터미널은 사용자의 셸을 로그인 셸로 띄워 접속하므로 셸의 환경 설정이 적용됩니다. 화면은 앱에 포함한 [xterm.js](crates/moru/assets/xterm/LICENSE) 5.5.0이 그립니다. 터미널 앱의 테마와 단축키 설정은 적용되지 않습니다.
+- 내장 터미널은 SSH 접속에만 쓰며 한 번에 한 세션을 보여 줍니다. **⌘T**로 파일 보기와 전환합니다. 앱을 종료하면(창 닫기 포함) 세션이 끝나므로 먼저 확인합니다.
 - **최근 접속**은 접속 성공 여부와 관계없이 터미널을 연 시각입니다.
 - 직접 빌드한 앱은 다시 빌드할 때마다 서명이 바뀌어, 저장한 비밀번호를 처음 쓸 때 키체인이 접근 허용을 묻습니다.
 
 ## 원격 파일 (SFTP)
 
-터미널 접속에 성공하고 서버가 SFTP를 지원하면 파일 목록 창이 자동으로 열립니다(접속 시작 후 3분 안). 터미널 없이 보려면 목록에서 카드의 **파일** 버튼이나 **⌘↩**를 누르세요.
+터미널 접속에 성공하고 서버가 SFTP를 지원하면 메인 창 왼쪽에 파일 목록 사이드바가 부드럽게 열립니다(접속 시작 후 3분 안, 시스템의 "동작 줄이기"를 켜면 바로 표시). 터미널 없이 보려면 목록에서 카드의 **파일** 버튼이나 **⌘↩**를 누르세요. 파일을 고르면 오른쪽의 파일 보기에서 열리며, **⌘T**나 상태바의 버튼으로 터미널에 돌아갑니다. 상태바 왼쪽 끝의 버튼이나 **⌘[**로 연결을 둔 채 사이드바를 접고 폅니다. 아래 단축키는 사이드바의 목록에 포커스가 있을 때 동작합니다.
 
 | 동작 | 방법 |
 | --- | --- |
@@ -58,7 +62,9 @@ open dist/Moru.app
 | 올리기 / 새 폴더 | ⌘U / ⌘N |
 | 내려받기 / 이름 바꾸기 / 삭제 | ⌘S / ⌘E / ⌘⌫ |
 
-- macOS의 `/usr/bin/sftp`를 사용합니다. 터미널이 접속해 있으면 그 연결을 함께 써서 다시 인증하지 않습니다. 터미널을 닫으면 저장한 비밀번호나 암호 없는 키로 직접 접속하며, 처음 접속하는 서버는 터미널에서 호스트 키를 먼저 확인해야 합니다.
+- macOS의 `/usr/bin/sftp`를 사용합니다. SSH 연결을 터미널과 함께 써서 다시 인증하지 않으며, **터미널을 닫아도 연결을 유지**합니다. 유지할 연결이 없으면 저장한 비밀번호나 암호 없는 키로 접속합니다. 처음 접속하는 서버는 터미널에서 호스트 키를 먼저 확인해야 합니다.
+- 창 아래 상태바에 연결 상태, 접속 대상, 인증 방식, 작업 진행을 표시합니다. 왼쪽의 작은 점은 연결 중이면 초록색, 끊기면 빨간색입니다. 끊긴 뒤에는 **다시 접속**이나 새로 고침으로 이어갑니다. 연결 상태 확인에는 최대 90초가 걸릴 수 있습니다.
+- **연결 끊기**는 이 연결을 쓰는 터미널 세션도 끝냅니다. 앱을 종료하면 새 사용만 막고, 열려 있는 외부 터미널 세션은 그대로 둡니다. 앱이 비정상 종료되면 연결이 남을 수 있습니다.
 - 연결 공유를 위해 `~/.ssh/moru-*` 소켓을 만듭니다.
 - 열어 보는 파일은 임시 폴더에 내려받아 Moru의 파일 보기로 열고, 앱을 끝낼 때 지웁니다. 100 MB가 넘으면 먼저 확인합니다.
 - 삭제는 되돌릴 수 없으며 파일과 **빈 폴더**만 삭제합니다. 올릴 때 같은 이름의 파일이 있으면 덮어쓸지 묻고, 이름 바꾸기는 이미 있는 이름을 거절합니다.
@@ -68,8 +74,8 @@ open dist/Moru.app
 
 - [moru-reader](crates/reader/src/lib.rs)는 Rust 표준 라이브러리만 사용합니다. [document.rs](crates/reader/src/document.rs)가 읽기 전용 파일 핸들과 페이지 범위를 관리하고, [text.rs](crates/reader/src/text.rs)와 [hex.rs](crates/reader/src/hex.rs)가 바이트를 표시할 문자열로 바꿉니다.
 - [moru](crates/moru/src/macos/mod.rs)는 AppKit 이벤트를 처리합니다. [file.rs](crates/moru/src/macos/file.rs)가 열린 문서와 기본 보기 방식을 관리하고, [window.rs](crates/moru/src/macos/window.rs)가 현재 페이지나 Quick Look 미리보기를 표시합니다. [markdown.rs](crates/moru/src/macos/markdown.rs)는 마크다운을 HTML로 바꿔 웹뷰 미리보기에 넘깁니다.
-- SSH는 [ssh.rs](crates/moru/src/macos/ssh.rs)(접속 정보와 명령), [ssh_store.rs](crates/moru/src/macos/ssh_store.rs)(저장), [ssh_window.rs](crates/moru/src/macos/ssh_window.rs)(목록), [ssh_card.rs](crates/moru/src/macos/ssh_card.rs)(카드), [ssh_editor.rs](crates/moru/src/macos/ssh_editor.rs)(편집 시트), [terminal.rs](crates/moru/src/macos/terminal.rs)(터미널 실행), [askpass.rs](crates/moru/src/macos/askpass.rs)(비밀번호 전달)로 나뉩니다.
-- 원격 파일은 [sftp.rs](crates/moru/src/macos/sftp.rs)(명령 실행과 목록 해석)와 [files_window.rs](crates/moru/src/macos/files_window.rs)(목록 창)가 담당합니다.
+- SSH는 [ssh.rs](crates/moru/src/macos/ssh.rs)(접속 정보와 명령), [ssh_store.rs](crates/moru/src/macos/ssh_store.rs)(저장), [ssh_window.rs](crates/moru/src/macos/ssh_window.rs)(목록), [ssh_card.rs](crates/moru/src/macos/ssh_card.rs)(카드), [ssh_editor.rs](crates/moru/src/macos/ssh_editor.rs)(편집 시트), [terminal.rs](crates/moru/src/macos/terminal.rs)(외부 터미널 실행), [terminal_pane.rs](crates/moru/src/macos/terminal_pane.rs)(내장 터미널 화면), [pty.rs](crates/moru/src/macos/pty.rs)(가상 터미널), [askpass.rs](crates/moru/src/macos/askpass.rs)(비밀번호 전달)로 나뉩니다.
+- 원격 파일은 [sftp.rs](crates/moru/src/macos/sftp.rs)(명령 실행과 목록 해석)와 [files_sidebar.rs](crates/moru/src/macos/files_sidebar.rs)(사이드바와 상태바)가 담당합니다.
 - 새 포맷을 직접 해석할 때는 `moru-reader`의 `Page::bytes()`를 입력으로 사용하는 디코더를 추가하고 앱에서 해당 보기를 선택하도록 연결합니다. macOS 전용 프레임워크는 데스크톱 크레이트에서만 참조합니다.
 
 ## 검증
