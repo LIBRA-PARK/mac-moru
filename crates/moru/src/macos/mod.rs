@@ -4,18 +4,19 @@ mod markdown;
 mod menu;
 mod settings;
 mod settings_window;
-#[allow(dead_code)] // 접속 목록 화면에서 사용합니다.
 mod ssh;
-#[allow(dead_code)] // 접속 목록 화면에서 사용합니다.
+mod ssh_card;
+mod ssh_editor;
 mod ssh_store;
+mod ssh_window;
 mod strings;
-#[allow(dead_code)] // 접속 목록 화면에서 사용합니다.
 mod terminal;
 mod window;
 
 use self::file::{Mode, OpenFile};
 use self::markdown::Navigation;
 use self::settings_window::SettingsWindow;
+use self::ssh_window::SshWindow;
 use self::strings::{error_text, strings};
 use self::window::ReaderWindow;
 use objc2::rc::{autoreleasepool, Retained};
@@ -40,6 +41,7 @@ struct State {
     window: OnceCell<ReaderWindow>,
     settings_window: OnceCell<SettingsWindow>,
     file: RefCell<Option<OpenFile>>,
+    ssh_window: OnceCell<Retained<SshWindow>>,
 }
 
 define_class!(
@@ -131,6 +133,14 @@ define_class!(
                     self.open(url);
                 }
             }
+        }
+
+        #[unsafe(method(showConnections:))]
+        fn show_connections(&self, _: Option<&AnyObject>) {
+            self.ivars()
+                .ssh_window
+                .get_or_init(|| SshWindow::new(self.mtm()))
+                .show();
         }
 
         #[unsafe(method(changeTerminal:))]
