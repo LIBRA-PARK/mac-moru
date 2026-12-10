@@ -17,7 +17,8 @@ use objc2_app_kit::{
     NSView, NSWindow, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
-    ns_string, MainThreadMarker, NSArray, NSPoint, NSRange, NSRect, NSSize, NSString,
+    ns_string, MainThreadMarker, NSArray, NSNumber, NSObjectNSKeyValueCoding, NSPoint, NSRange,
+    NSRect, NSSize, NSString,
 };
 use objc2_quick_look_ui::{QLPreviewView, QLPreviewViewStyle};
 use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebpagePreferences};
@@ -469,7 +470,14 @@ fn markdown_view(mtm: MainThreadMarker, frame: NSRect) -> Retained<WKWebView> {
         page.setAllowsContentJavaScript(false);
         let configuration = WKWebViewConfiguration::new(mtm);
         configuration.setDefaultWebpagePreferences(Some(&page));
-        WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &configuration)
+        let view =
+            WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &configuration);
+        // The default white page flashes in dark mode while a document loads; show the paper instead.
+        view.setValue_forKey(
+            Some(&NSNumber::new_bool(false)),
+            ns_string!("drawsBackground"),
+        );
+        view
     }
 }
 
