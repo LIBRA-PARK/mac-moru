@@ -47,9 +47,24 @@ pub(super) fn install(app: &NSApplication, delegate: &Delegate) {
             ns_string!("w"),
         );
         edit.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.undo),
+            Some(sel!(undo:)),
+            ns_string!("z"),
+        );
+        edit.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.cut),
+            Some(sel!(cut:)),
+            ns_string!("x"),
+        );
+        edit.addItemWithTitle_action_keyEquivalent(
             &NSString::from_str(s.copy),
             Some(sel!(copy:)),
             ns_string!("c"),
+        );
+        edit.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.paste),
+            Some(sel!(paste:)),
+            ns_string!("v"),
         );
         edit.addItemWithTitle_action_keyEquivalent(
             &NSString::from_str(s.select_all),
