@@ -2,13 +2,20 @@ use super::settings::{LanguageChoice, Settings, Theme, MAX_FONT_SIZE, MIN_FONT_S
 use super::strings::strings;
 use super::Delegate;
 use objc2::rc::Retained;
-use objc2::{sel, MainThreadOnly};
+use objc2::{sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSBackingStoreType, NSButton, NSColor, NSControl, NSControlStateValueOff,
-    NSControlStateValueOn, NSFont, NSGridView, NSPopUpButton, NSStackView, NSStepper, NSTextField,
-    NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowStyleMask,
+    NSButton, NSColor, NSControl, NSControlStateValueOff, NSControlStateValueOn, NSFont,
+    NSGridCellPlacement, NSGridRow, NSGridRowAlignment, NSGridView, NSImage, NSLayoutAttribute,
+    NSPopUpButton, NSStackView, NSStepper, NSTabViewController, NSTabViewControllerTabStyle,
+    NSTabViewItem, NSTextField, NSUserInterfaceLayoutOrientation, NSView, NSViewController,
+    NSWindow, NSWindowStyleMask, NSWindowToolbarStyle,
 };
-use objc2_foundation::{NSArray, NSEdgeInsets, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSArray, NSEdgeInsets, NSRect, NSSize, NSString};
+
+/// Width shared by every pane, so switching tabs only changes the window's height.
+const PANE_WIDTH: f64 = 500.0;
+/// Label column width shared by every pane, so the colons line up across tabs.
+const LABEL_WIDTH: f64 = 180.0;
 
 pub(super) struct SettingsWindow {
     window: Retained<NSWindow>,
@@ -18,26 +25,13 @@ pub(super) struct SettingsWindow {
     font_size: Retained<NSStepper>,
     font_label: Retained<NSTextField>,
     remote_images: Retained<NSButton>,
-    restart_note: Retained<NSTextField>,
+    restart_note: Retained<NSGridRow>,
 }
 
 impl SettingsWindow {
     pub fn new(delegate: &Delegate, settings: Settings) -> Self {
         let mtm = delegate.mtm();
         let s = strings();
-        // Retained by this struct and reused after close.
-        let window = unsafe {
-            let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(mtm),
-                NSRect::new(NSPoint::ZERO, NSSize::new(420.0, 240.0)),
-                NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
-                NSBackingStoreType::Buffered,
-                false,
-            );
-            window.setReleasedWhenClosed(false);
-            window
-        };
-        window.setTitle(&NSString::from_str(s.settings_title));
 
         let popup = |titles: &[&str], selected: usize| {
             let popup = NSPopUpButton::initWithFrame_pullsDown(
@@ -90,48 +84,45 @@ impl SettingsWindow {
             NSControlStateValueOff
         });
 
-        let label = |text: &str| NSTextField::labelWithString(&NSString::from_str(text), mtm);
-        let header = |text: &str| {
-            let header = label(text);
-            header.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
-            header
+        let label = |text: &str| {
+            NSTextField::labelWithString(&NSString::from_str(&format!("{text}:")), mtm)
         };
-        let (general, text, markdown) =
-            (header(s.general), header(s.mode_text), header(s.markdown));
-        let (language_label, theme_label) = (label(s.language), label(s.theme));
-        let (markdown_label, font_label_title) = (label(s.markdown_start), label(s.font_size));
-        let empty = NSView::new(mtm);
-        let rows: [[&NSView; 2]; 8] = [
-            [&general, &NSView::new(mtm)],
-            [&language_label, &language],
-            [&theme_label, &theme],
-            [&markdown_label, &markdown_start],
-            [&text, &NSView::new(mtm)],
-            [&font_label_title, &font_row],
-            [&markdown, &NSView::new(mtm)],
-            [&empty, &remote_images],
-        ];
-        let rows: Vec<_> = rows.iter().map(|row| NSArray::from_slice(row)).collect();
-        let grid = NSGridView::gridViewWithViews(&NSArray::from_retained_slice(&rows), mtm);
-        grid.setRowSpacing(10.0);
-        grid.setColumnSpacing(12.0);
+        let note = NSTextField::labelWithString(&NSString::from_str(s.restart_note), mtm);
+        note.setFont(Some(&NSFont::systemFontOfSize(
+            NSFont::smallSystemFontSize(),
+        )));
+        note.setTextColor(Some(&NSColor::secondaryLabelColor()));
 
-        let restart_note = label(s.restart_note);
-        restart_note.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        restart_note.setHidden(true);
-        let stack = NSStackView::stackViewWithViews(
-            &NSArray::<NSView>::from_slice(&[&grid, &restart_note]),
+        let general = form(
             mtm,
+            &[
+                [&label(s.language), &language],
+                [&NSView::new(mtm), &note],
+                [&label(s.theme), &theme],
+            ],
         );
-        stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-        stack.setEdgeInsets(NSEdgeInsets {
-            top: 20.0,
-            left: 24.0,
-            bottom: 20.0,
-            right: 24.0,
-        });
-        window.setContentView(Some(&stack));
-        window.setContentSize(stack.fittingSize());
+        let restart_note = general.rowAtIndex(1);
+        restart_note.setHidden(true);
+        let text = form(mtm, &[[&label(s.font_size), &font_row]]);
+        let markdown = form(
+            mtm,
+            &[
+                [&label(s.markdown_start), &markdown_start],
+                [&NSView::new(mtm), &remote_images],
+            ],
+        );
+
+        let tabs = NSTabViewController::new(mtm);
+        tabs.setTabStyle(NSTabViewControllerTabStyle::Toolbar);
+        tabs.addTabViewItem(&tab(mtm, &general, s.general, "gearshape"));
+        tabs.addTabViewItem(&tab(mtm, &text, s.mode_text, "textformat.size"));
+        tabs.addTabViewItem(&tab(mtm, &markdown, s.markdown, "doc.richtext"));
+
+        // Retained by this struct and reused after close.
+        let window = NSWindow::windowWithContentViewController(&tabs);
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setStyleMask(NSWindowStyleMask::Titled | NSWindowStyleMask::Closable);
+        window.setToolbarStyle(NSWindowToolbarStyle::Preference);
         window.center();
 
         Self {
@@ -174,6 +165,53 @@ impl SettingsWindow {
     pub fn set_restart_note_visible(&self, visible: bool) {
         self.restart_note.setHidden(!visible);
     }
+}
+
+/// A pane laid out like macOS settings: right-aligned labels beside left-aligned controls.
+fn form(mtm: MainThreadMarker, rows: &[[&NSView; 2]]) -> Retained<NSGridView> {
+    let rows: Vec<_> = rows.iter().map(|row| NSArray::from_slice(row)).collect();
+    let grid = NSGridView::gridViewWithViews(&NSArray::from_retained_slice(&rows), mtm);
+    grid.setRowSpacing(12.0);
+    grid.setColumnSpacing(8.0);
+    grid.setRowAlignment(NSGridRowAlignment::FirstBaseline);
+    let labels = grid.columnAtIndex(0);
+    labels.setXPlacement(NSGridCellPlacement::Trailing);
+    labels.setWidth(LABEL_WIDTH);
+    grid
+}
+
+fn tab(
+    mtm: MainThreadMarker,
+    form: &NSGridView,
+    title: &str,
+    symbol: &str,
+) -> Retained<NSTabViewItem> {
+    let pane = NSStackView::stackViewWithViews(&NSArray::<NSView>::from_slice(&[form]), mtm);
+    pane.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    pane.setAlignment(NSLayoutAttribute::Leading);
+    pane.setEdgeInsets(NSEdgeInsets {
+        top: 24.0,
+        left: 30.0,
+        bottom: 24.0,
+        right: 30.0,
+    });
+    let size = NSSize::new(PANE_WIDTH, pane.fittingSize().height);
+    pane.setFrameSize(size);
+    let controller = NSViewController::new(mtm);
+    controller.setView(&pane);
+    controller.setPreferredContentSize(size);
+    // The tab view controller shows the selected pane's title as the window title.
+    controller.setTitle(Some(&NSString::from_str(title)));
+    let item = NSTabViewItem::tabViewItemWithViewController(&controller);
+    item.setLabel(&NSString::from_str(title));
+    item.setImage(
+        NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str(symbol),
+            None,
+        )
+        .as_deref(),
+    );
+    item
 }
 
 fn listen(delegate: &Delegate, control: &NSControl) {
