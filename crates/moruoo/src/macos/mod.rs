@@ -1,0 +1,163 @@
+mod file;
+mod menu;
+mod window;
+
+use self::file::OpenFile;
+use self::window::ReaderWindow;
+use objc2::rc::{autoreleasepool, Retained};
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
+use objc2_app_kit::{
+    NSAlert, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
+    NSModalResponseOK, NSOpenPanel,
+};
+use objc2_foundation::{
+    ns_string, MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSString, NSURL,
+};
+use std::cell::{OnceCell, RefCell};
+
+#[derive(Default)]
+struct State {
+    window: OnceCell<ReaderWindow>,
+    file: RefCell<Option<OpenFile>>,
+}
+
+define_class!(
+    // NSObject imposes no subclass invariants. AppKit calls this delegate on the main thread.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = State]
+    struct Delegate;
+
+    unsafe impl NSObjectProtocol for Delegate {}
+    unsafe impl NSApplicationDelegate for Delegate {
+        #[unsafe(method(applicationDidFinishLaunching:))]
+        fn did_launch(&self, _: &NSNotification) {
+            self.ui().window.makeKeyAndOrderFront(None);
+            #[allow(deprecated)] // Also activates unbundled cargo runs on macOS 11–13.
+            NSApplication::sharedApplication(self.mtm()).activateIgnoringOtherApps(true);
+            let argument = std::env::args_os().nth(1)
+                .filter(|path| !path.as_encoded_bytes().starts_with(b"-psn_"));
+            if let Some(url) = argument.and_then(NSURL::from_file_path) {
+                self.open(url);
+            }
+        }
+
+        #[unsafe(method(application:openFile:))]
+        fn open_from_finder(&self, _: &NSApplication, filename: &NSString) -> bool {
+            self.open(NSURL::fileURLWithPath_isDirectory(filename, false))
+        }
+
+        #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
+        fn quit_after_close(&self, _: &NSApplication) -> bool { true }
+    }
+
+    impl Delegate {
+        #[unsafe(method(openDocument:))]
+        fn choose_file(&self, _: Option<&AnyObject>) {
+            let panel = NSOpenPanel::openPanel(self.mtm());
+            panel.setCanChooseFiles(true);
+            panel.setCanChooseDirectories(false);
+            panel.setAllowsMultipleSelection(false);
+            if panel.runModal() == NSModalResponseOK {
+                if let Some(url) = panel.URL() {
+                    self.open(url);
+                }
+            }
+        }
+
+        #[unsafe(method(changeMode:))]
+        fn change_mode(&self, _: Option<&AnyObject>) {
+            if let Some(file) = self.ivars().file.borrow().as_ref() {
+                self.ui().display(file, self.ui().mode());
+            }
+        }
+
+        #[unsafe(method(previousPage:))]
+        fn previous_page(&self, _: Option<&AnyObject>) {
+            self.navigate(|file| file.page_number().checked_sub(1));
+        }
+
+        #[unsafe(method(nextPage:))]
+        fn next_page(&self, _: Option<&AnyObject>) {
+            self.navigate(|file| Some(file.page_number() + 1));
+        }
+
+        #[unsafe(method(goToPage:))]
+        fn go_to_page(&self, _: Option<&AnyObject>) {
+            self.navigate(|_| self.ui().page_input.stringValue().to_string().trim().parse().ok());
+        }
+    }
+);
+
+impl Delegate {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(State::default());
+        // NSObject's designated initializer takes no arguments.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn ui(&self) -> &ReaderWindow {
+        self.ivars().window.get_or_init(|| ReaderWindow::new(self))
+    }
+
+    fn open(&self, url: Retained<NSURL>) -> bool {
+        let name = url.lastPathComponent().unwrap_or_default();
+        match OpenFile::open(url) {
+            Ok(file) => {
+                let ui = self.ui();
+                ui.opened(&file, &name);
+                *self.ivars().file.borrow_mut() = Some(file);
+                ui.window.makeKeyAndOrderFront(None);
+                true
+            }
+            Err(err) => {
+                self.alert(&format!("‘{name}’ 파일을 열 수 없습니다"), &err.to_string());
+                false
+            }
+        }
+    }
+
+    fn navigate(&self, number: impl FnOnce(&OpenFile) -> Option<u64>) {
+        let ui = self.ui();
+        let mut current = self.ivars().file.borrow_mut();
+        let Some(file) = current.as_mut() else { return };
+        let result = match number(file) {
+            Some(n) if (1..=file.page_count()).contains(&n) => {
+                file.go_to(n).map_err(|e| e.to_string())
+            }
+            _ => Err(format!(
+                "1에서 {} 사이의 페이지 번호를 입력하세요.",
+                file.page_count()
+            )),
+        };
+        match result {
+            Ok(()) => ui.display(file, ui.mode()),
+            Err(message) => {
+                ui.set_page_number(file.page_number());
+                drop(current);
+                self.alert("페이지를 열 수 없습니다", &message);
+            }
+        }
+    }
+
+    fn alert(&self, title: &str, message: &str) {
+        let alert = NSAlert::new(self.mtm());
+        alert.setMessageText(&NSString::from_str(title));
+        alert.setInformativeText(&NSString::from_str(message));
+        alert.addButtonWithTitle(ns_string!("확인"));
+        alert.runModal();
+    }
+}
+
+pub(super) fn run() {
+    let mtm = MainThreadMarker::new().expect("AppKit requires the main thread");
+    autoreleasepool(|_| {
+        let app = NSApplication::sharedApplication(mtm);
+        app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        let delegate = Delegate::new(mtm);
+        app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        menu::install(&app, &delegate);
+        app.run();
+    });
+}

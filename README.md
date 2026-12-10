@@ -1,0 +1,38 @@
+# Moruoo
+
+Mac에서 로컬 파일을 열어 읽는 Rust 데스크톱 앱입니다. 확장자가 없거나 형식을 알 수 없는 파일도 원본 바이트를 끝까지 볼 수 있습니다.
+
+## 실행
+
+앱 번들이 있으면 Finder에서 `Moruoo.app`을 더블 클릭하세요. 소스에서 빌드하려면 macOS 11 이상, Rust 1.88 이상, Xcode Command Line Tools가 필요합니다. 프로젝트 루트에서 실행하세요.
+
+```sh
+make app
+open dist/Moruoo.app
+```
+
+**파일 열기…** 또는 **⌘O**로 파일을 선택하세요. Finder의 **다음으로 열기 → Moruoo**와 터미널의 `open -a "$PWD/dist/Moruoo.app" "/파일/경로"`도 같은 창에서 파일을 엽니다.
+
+## 파일 보기
+
+| 보기 | 표시하는 내용 |
+| --- | --- |
+| 미리보기 | PDF, 이미지, 서식 문서, 미디어 등을 Mac의 Quick Look으로 표시합니다. 지원 범위는 macOS와 설치된 미리보기 확장에 따라 달라집니다. [Apple 문서](https://developer.apple.com/documentation/quicklookui/qlpreviewview) |
+| 텍스트 | 첫 페이지에서 UTF-8 또는 BOM이 있는 UTF-16 LE/BE를 감지합니다. 텍스트를 선택해 복사할 수 있습니다. |
+| 16진수 | 모든 일반 파일의 원본 바이트를 16개씩 표시합니다. 왼쪽은 파일 시작점으로부터의 오프셋, 오른쪽은 출력 가능한 ASCII 문자입니다. |
+
+텍스트와 16진수 보기는 한 번에 16 KiB씩 읽습니다. 여러 페이지인 파일은 **이전**, **다음**으로 이동하거나 페이지 번호를 입력하고 Return을 누르세요. 페이지 경계에 걸린 한글과 이모지도 온전히 표시합니다. 디코딩할 수 없는 페이지를 만나면 해당 바이트를 16진수로 보여 줍니다.
+
+## 모듈과 확장
+
+- [moruoo-reader](crates/reader/src/lib.rs)는 Rust 표준 라이브러리만 사용합니다. [document.rs](crates/reader/src/document.rs)가 읽기 전용 파일 핸들과 페이지 범위를 관리하고, [text.rs](crates/reader/src/text.rs)와 [hex.rs](crates/reader/src/hex.rs)가 바이트를 표시할 문자열로 바꿉니다.
+- [moruoo](crates/moruoo/src/macos/mod.rs)는 AppKit 이벤트를 처리합니다. [file.rs](crates/moruoo/src/macos/file.rs)가 열린 문서와 기본 보기 방식을 관리하고, [window.rs](crates/moruoo/src/macos/window.rs)가 현재 페이지나 Quick Look 미리보기를 표시합니다.
+- 새 포맷을 직접 해석할 때는 `moruoo-reader`의 `Page::bytes()`를 입력으로 사용하는 디코더를 추가하고 앱에서 해당 보기를 선택하도록 연결합니다. macOS 전용 프레임워크는 데스크톱 크레이트에서만 참조합니다.
+
+## 검증
+
+```sh
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo fmt --all --check
+```

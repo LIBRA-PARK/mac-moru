@@ -1,0 +1,345 @@
+use super::file::{Mode, OpenFile};
+use super::Delegate;
+use moruoo_reader::format_hex;
+use objc2::rc::Retained;
+use objc2::runtime::{ProtocolObject, Sel};
+use objc2::{sel, MainThreadOnly};
+use objc2_app_kit::{
+    NSBackingStoreType, NSButton, NSColor, NSFont, NSImage, NSImageSymbolConfiguration,
+    NSImageView, NSLayoutAttribute, NSScrollView, NSSegmentedControl, NSStackView, NSTextField,
+    NSTextView, NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowStyleMask,
+};
+use objc2_foundation::{
+    ns_string, MainThreadMarker, NSArray, NSPoint, NSRange, NSRect, NSSize, NSString,
+};
+use objc2_quick_look_ui::{QLPreviewView, QLPreviewViewStyle};
+
+const HEADER_HEIGHT: f64 = 54.0;
+const FOOTER_HEIGHT: f64 = 42.0;
+
+pub(super) struct ReaderWindow {
+    pub window: Retained<NSWindow>,
+    welcome: Retained<NSStackView>,
+    reader: Retained<NSView>,
+    modes: Retained<NSSegmentedControl>,
+    scroll: Retained<NSScrollView>,
+    text: Retained<NSTextView>,
+    preview: Option<Retained<QLPreviewView>>,
+    status: Retained<NSTextField>,
+    pager: Retained<NSStackView>,
+    pub page_input: Retained<NSTextField>,
+    page_total: Retained<NSTextField>,
+    previous: Retained<NSButton>,
+    next: Retained<NSButton>,
+}
+
+impl ReaderWindow {
+    pub fn new(delegate: &Delegate) -> Self {
+        let mtm = delegate.mtm();
+        // The window is retained by this struct for its lifetime, including after close.
+        let window = unsafe {
+            let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(mtm),
+                NSRect::new(NSPoint::ZERO, NSSize::new(860.0, 560.0)),
+                NSWindowStyleMask::Titled
+                    | NSWindowStyleMask::Closable
+                    | NSWindowStyleMask::Miniaturizable
+                    | NSWindowStyleMask::Resizable,
+                NSBackingStoreType::Buffered,
+                false,
+            );
+            window.setReleasedWhenClosed(false);
+            window
+        };
+        window.setTitle(ns_string!("Moruoo"));
+        window.setContentMinSize(NSSize::new(660.0, 320.0));
+        window.center();
+
+        let root = window.contentView().expect("NSWindow content view");
+        let welcome = welcome_view(delegate, &root);
+        let reader = NSView::new(mtm);
+        fill(&root, &reader, 0.0, 0.0);
+        reader.setHidden(true);
+
+        let open = button(delegate, "파일 열기…", sel!(openDocument:));
+        let modes = NSSegmentedControl::new(mtm);
+        modes.setSegmentCount(3);
+        for (i, title) in ["미리보기", "텍스트", "16진수"].iter().enumerate() {
+            modes.setLabel_forSegment(&NSString::from_str(title), i as isize);
+        }
+        // Delegate implements changeMode: with the single sender argument.
+        unsafe {
+            modes.setTarget(Some(delegate));
+            modes.setAction(Some(sel!(changeMode:)));
+        }
+        let header = bar(mtm, &reader, &open, &modes, HEADER_HEIGHT);
+        header
+            .topAnchor()
+            .constraintEqualToAnchor(&reader.topAnchor())
+            .setActive(true);
+
+        let scroll = NSTextView::scrollableTextView(mtm);
+        let text = scroll
+            .documentView()
+            .and_then(|view| view.downcast::<NSTextView>().ok())
+            .expect("scrollableTextView contains an NSTextView");
+        text.setRichText(false);
+        text.setEditable(false);
+        text.setSelectable(true);
+        text.setTextContainerInset(NSSize::new(18.0, 16.0));
+        fill(&reader, &scroll, HEADER_HEIGHT, FOOTER_HEIGHT);
+
+        // Normal style embeds a read-only Quick Look view; it closes with its window.
+        let preview = unsafe {
+            QLPreviewView::initWithFrame_style(
+                QLPreviewView::alloc(mtm),
+                scroll.frame(),
+                QLPreviewViewStyle::Normal,
+            )
+        };
+        if let Some(view) = &preview {
+            fill(&reader, view, HEADER_HEIGHT, FOOTER_HEIGHT);
+            view.setHidden(true);
+        }
+        modes.setEnabled_forSegment(preview.is_some(), Mode::Preview as isize);
+
+        let status = NSTextField::labelWithString(ns_string!(""), mtm);
+        status.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+        status.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        let previous = button(delegate, "이전", sel!(previousPage:));
+        let next = button(delegate, "다음", sel!(nextPage:));
+        let page_input = NSTextField::textFieldWithString(ns_string!("1"), mtm);
+        page_input.setToolTip(Some(ns_string!(
+            "페이지 번호를 입력한 뒤 Return을 누르세요."
+        )));
+        page_input
+            .widthAnchor()
+            .constraintEqualToConstant(66.0)
+            .setActive(true);
+        // Delegate implements goToPage: with the single sender argument.
+        unsafe {
+            page_input.setTarget(Some(delegate));
+            page_input.setAction(Some(sel!(goToPage:)));
+        }
+        let page_total = NSTextField::labelWithString(ns_string!(""), mtm);
+        let pager = NSStackView::stackViewWithViews(
+            &NSArray::<NSView>::from_slice(&[&previous, &page_input, &page_total, &next]),
+            mtm,
+        );
+        pager.setSpacing(6.0);
+        let footer = bar(mtm, &reader, &status, &pager, FOOTER_HEIGHT);
+        footer
+            .bottomAnchor()
+            .constraintEqualToAnchor(&reader.bottomAnchor())
+            .setActive(true);
+
+        Self {
+            window,
+            welcome,
+            reader,
+            modes,
+            scroll,
+            text,
+            preview,
+            status,
+            pager,
+            page_input,
+            page_total,
+            previous,
+            next,
+        }
+    }
+
+    pub fn mode(&self) -> Mode {
+        match self.modes.selectedSegment() {
+            0 => Mode::Preview,
+            1 => Mode::Text,
+            _ => Mode::Hex,
+        }
+    }
+
+    pub fn opened(&self, file: &OpenFile, name: &NSString) {
+        self.window.setRepresentedURL(Some(&file.url));
+        self.window.setTitle(name);
+        self.welcome.setHidden(true);
+        self.reader.setHidden(false);
+        self.display(file, file.initial_mode());
+    }
+
+    pub fn display(&self, file: &OpenFile, requested: Mode) {
+        let decoded = file
+            .encoding
+            .and_then(|encoding| encoding.decode(&file.page));
+        let mode = match requested {
+            Mode::Preview if self.preview.is_none() => Mode::Hex,
+            Mode::Text if decoded.is_none() => Mode::Hex,
+            other => other,
+        };
+        self.modes
+            .setEnabled_forSegment(decoded.is_some(), Mode::Text as isize);
+        self.modes.setSelectedSegment(mode as isize);
+        let show_preview = mode == Mode::Preview;
+        if let Some(view) = &self.preview {
+            // NSURL conforms to QLPreviewItem. Clearing the item also stops media on a mode change.
+            if show_preview || !view.isHidden() {
+                unsafe {
+                    view.setPreviewItem(show_preview.then(|| ProtocolObject::from_ref(&*file.url)))
+                };
+            }
+            view.setHidden(!show_preview);
+        }
+        self.scroll.setHidden(show_preview);
+        if !show_preview {
+            let (content, font) = if mode == Mode::Text {
+                (decoded.unwrap_or_default(), NSFont::systemFontOfSize(15.0))
+            } else {
+                (
+                    format_hex(file.page.bytes(), file.page.offset()),
+                    NSFont::monospacedSystemFontOfSize_weight(12.0, 0.0),
+                )
+            };
+            self.text.setFont(Some(&font));
+            self.text.setTextColor(Some(&NSColor::textColor()));
+            self.text.setString(&NSString::from_str(&content));
+            self.text.setSelectedRange(NSRange::new(0, 0));
+            self.text.scrollRangeToVisible(NSRange::new(0, 0));
+        }
+
+        let size = format!("{}바이트", file.byte_len());
+        let status = match (file.byte_len(), mode, file.encoding) {
+            (0, _, _) => format!("빈 파일 · {size}"),
+            (_, Mode::Text, Some(encoding)) => format!("{} · {size}", encoding.label()),
+            (_, Mode::Hex, _) if requested == Mode::Text => {
+                format!("이 페이지는 16진수로 표시합니다 · {size}")
+            }
+            _ => size,
+        };
+        self.status.setStringValue(&NSString::from_str(&status));
+        self.pager.setHidden(show_preview || file.page_count() == 1);
+        self.set_page_number(file.page_number());
+        self.page_total
+            .setStringValue(&NSString::from_str(&format!("/ {}", file.page_count())));
+        self.previous.setEnabled(file.page_number() > 1);
+        self.next.setEnabled(file.page_number() < file.page_count());
+    }
+
+    pub fn set_page_number(&self, number: u64) {
+        self.page_input
+            .setStringValue(&NSString::from_str(&number.to_string()));
+    }
+}
+
+fn button(delegate: &Delegate, title: &str, action: Sel) -> Retained<NSButton> {
+    // All call sites pass a single-sender action implemented by Delegate.
+    unsafe {
+        NSButton::buttonWithTitle_target_action(
+            &NSString::from_str(title),
+            Some(delegate),
+            Some(action),
+            delegate.mtm(),
+        )
+    }
+}
+
+fn welcome_view(delegate: &Delegate, root: &NSView) -> Retained<NSStackView> {
+    let mtm = delegate.mtm();
+    let symbol = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        ns_string!("doc.text.magnifyingglass"),
+        None,
+    );
+    let icon = NSImageView::new(mtm);
+    icon.setImage(symbol.as_deref());
+    icon.setSymbolConfiguration(Some(
+        &NSImageSymbolConfiguration::configurationWithPointSize_weight(40.0, 0.0),
+    ));
+    icon.setContentTintColor(Some(&NSColor::controlAccentColor()));
+    icon.widthAnchor()
+        .constraintEqualToConstant(54.0)
+        .setActive(true);
+    icon.heightAnchor()
+        .constraintEqualToConstant(54.0)
+        .setActive(true);
+    let prompt = NSTextField::labelWithString(ns_string!("읽을 파일을 선택하세요"), mtm);
+    prompt.setFont(Some(&NSFont::systemFontOfSize_weight(19.0, 0.23)));
+    let open = button(delegate, "파일 열기…", sel!(openDocument:));
+    open.setKeyEquivalent(ns_string!("\r"));
+    let stack = NSStackView::stackViewWithViews(
+        &NSArray::<NSView>::from_slice(&[&icon, &prompt, &open]),
+        mtm,
+    );
+    stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    stack.setAlignment(NSLayoutAttribute::CenterX);
+    stack.setSpacing(14.0);
+    attach(root, &stack);
+    stack
+        .centerXAnchor()
+        .constraintEqualToAnchor(&root.centerXAnchor())
+        .setActive(true);
+    stack
+        .centerYAnchor()
+        .constraintEqualToAnchor(&root.centerYAnchor())
+        .setActive(true);
+    stack
+}
+
+fn attach(parent: &NSView, child: &NSView) {
+    child.setTranslatesAutoresizingMaskIntoConstraints(false);
+    parent.addSubview(child);
+}
+
+fn fill(parent: &NSView, child: &NSView, top: f64, bottom: f64) {
+    attach(parent, child);
+    child
+        .leadingAnchor()
+        .constraintEqualToAnchor(&parent.leadingAnchor())
+        .setActive(true);
+    child
+        .trailingAnchor()
+        .constraintEqualToAnchor(&parent.trailingAnchor())
+        .setActive(true);
+    child
+        .topAnchor()
+        .constraintEqualToAnchor_constant(&parent.topAnchor(), top)
+        .setActive(true);
+    child
+        .bottomAnchor()
+        .constraintEqualToAnchor_constant(&parent.bottomAnchor(), -bottom)
+        .setActive(true);
+}
+
+fn bar(
+    mtm: MainThreadMarker,
+    parent: &NSView,
+    left: &NSView,
+    right: &NSView,
+    height: f64,
+) -> Retained<NSView> {
+    let row = NSView::new(mtm);
+    attach(parent, &row);
+    row.leadingAnchor()
+        .constraintEqualToAnchor(&parent.leadingAnchor())
+        .setActive(true);
+    row.trailingAnchor()
+        .constraintEqualToAnchor(&parent.trailingAnchor())
+        .setActive(true);
+    row.heightAnchor()
+        .constraintEqualToConstant(height)
+        .setActive(true);
+    for view in [left, right] {
+        attach(&row, view);
+        view.centerYAnchor()
+            .constraintEqualToAnchor(&row.centerYAnchor())
+            .setActive(true);
+    }
+    left.leadingAnchor()
+        .constraintEqualToAnchor_constant(&row.leadingAnchor(), 16.0)
+        .setActive(true);
+    right
+        .trailingAnchor()
+        .constraintEqualToAnchor_constant(&row.trailingAnchor(), -16.0)
+        .setActive(true);
+    left.trailingAnchor()
+        .constraintLessThanOrEqualToAnchor_constant(&right.leadingAnchor(), -10.0)
+        .setActive(true);
+    row
+}

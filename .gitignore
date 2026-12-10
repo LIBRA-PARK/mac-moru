@@ -1,0 +1,4 @@
+/target/
+/dist/
+/.omx/
+.DS_Store
