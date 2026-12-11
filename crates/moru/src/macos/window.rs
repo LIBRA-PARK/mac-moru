@@ -14,10 +14,10 @@ use objc2_app_kit::{
     NSAccessibility, NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance,
     NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBackingStoreType, NSBox, NSBoxType, NSButton,
     NSColor, NSFont, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
-    NSLayoutGuide, NSScrollView, NSSegmentedControl, NSStackView, NSTextField, NSTextView,
-    NSTitlebarAccessoryViewController, NSTitlebarSeparatorStyle, NSUserInterfaceLayoutOrientation,
-    NSView, NSWindow, NSWindowStyleMask, NSWorkspace,
-    NSSplitView, NSSplitViewDividerStyle, NSVisualEffectMaterial, NSVisualEffectView,
+    NSLayoutGuide, NSScrollView, NSSegmentedControl, NSSplitView, NSSplitViewDividerStyle,
+    NSStackView, NSTextField, NSTextView, NSTitlebarAccessoryViewController,
+    NSTitlebarSeparatorStyle, NSUserInterfaceLayoutOrientation, NSView, NSVisualEffectMaterial,
+    NSVisualEffectView, NSWindow, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     ns_string, MainThreadMarker, NSArray, NSNumber, NSObjectNSKeyValueCoding, NSPoint, NSRange,
@@ -239,7 +239,7 @@ impl ReaderWindow {
             .setActive(true);
 
         let terminal_slot = NSView::new(mtm);
-        fill(&root, &terminal_slot, 0.0, 0.0);
+        fill_below(&root, &terminal_slot, &top, 0.0);
         terminal_slot.setHidden(true);
 
         Self {

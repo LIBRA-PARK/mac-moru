@@ -985,7 +985,8 @@ impl FilesSidebar {
             leading,
             body.trailingAnchor()
                 .constraintEqualToAnchor(&pane.trailingAnchor()),
-            body.topAnchor().constraintEqualToAnchor(&pane.topAnchor()),
+            body.topAnchor()
+                .constraintEqualToAnchor(&pane.safeAreaLayoutGuide().topAnchor()),
             body.bottomAnchor()
                 .constraintEqualToAnchor(&pane.bottomAnchor()),
             body.widthAnchor()
