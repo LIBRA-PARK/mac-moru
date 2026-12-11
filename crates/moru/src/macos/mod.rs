@@ -563,11 +563,7 @@ define_class!(
 
         #[unsafe(method(newTab:))]
         fn new_tab(&self, _: Option<&AnyObject>) {
-            let current = self.ui();
-            let tab = self.new_window();
-            current
-                .window
-                .addTabbedWindow_ordered(&tab.window, NSWindowOrderingMode::Above);
+            let tab = self.tab_beside(&self.ui());
             tab.window.makeKeyAndOrderFront(None);
         }
 
@@ -669,16 +665,21 @@ impl Delegate {
         let Some(url) = dropped_file(info) else {
             return false;
         };
-        // The file opens in the pane it was dropped on.
-        let pane = info
+        let ui = info
             .draggingDestinationWindow()
             .and_then(|window| self.window_for(&window))
-            .and_then(|ui| {
-                let pane = ui.pane_at(info.draggingLocation())?;
-                ui.focus(&pane);
-                Some(pane)
-            })
-            .unwrap_or_else(|| self.pane());
+            .unwrap_or_else(|| self.ui());
+        // An empty pane takes the file; one already showing a document keeps it, and the
+        // file opens in a new tab beside it.
+        let pane = ui
+            .pane_at(info.draggingLocation())
+            .unwrap_or_else(|| ui.focused());
+        let pane = if pane.file.borrow().is_some() {
+            self.tab_beside(&ui).focused()
+        } else {
+            ui.focus(&pane);
+            pane
+        };
         self.open_in(&pane, url)
     }
 
@@ -719,8 +720,24 @@ impl Delegate {
 
     /// Closes the open file and shows the empty window; with nothing open, closes the window.
     /// Closes the focused pane's file; an empty pane closes, and then the window (tab).
+    /// A new empty window joined to `current` as the next tab.
+    fn tab_beside(&self, current: &ReaderWindow) -> Rc<ReaderWindow> {
+        let tab = self.new_window();
+        current
+            .window
+            .addTabbedWindow_ordered(&tab.window, NSWindowOrderingMode::Above);
+        tab
+    }
+
+    /// ⌘W: with several tabs it closes this tab; in the only tab it closes the document,
+    /// then an empty split pane, then the window.
     fn close_document(&self) {
         let ui = self.ui();
+        let tabs = ui.window.tabbedWindows().map_or(1, |tabs| tabs.count());
+        if tabs > 1 {
+            ui.window.performClose(None);
+            return;
+        }
         let pane = ui.focused();
         if pane.file.borrow_mut().take().is_some() {
             self.hide_terminal();
