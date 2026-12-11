@@ -1,7 +1,8 @@
 use super::settings::{LanguageChoice, Settings, Theme, MAX_FONT_SIZE, MIN_FONT_SIZE};
 use super::strings::strings;
-use super::Delegate;
+use super::{ssh_store, terminal, Delegate};
 use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
 use objc2::{sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSButton, NSColor, NSControl, NSControlStateValueOff, NSControlStateValueOn, NSFont,
@@ -12,7 +13,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSEdgeInsets, NSRect, NSSize, NSString};
 
-/// Width shared by every pane, so switching tabs only changes the window's height.
+/// Width shared by every pane.
 const PANE_WIDTH: f64 = 500.0;
 /// Label column width shared by every pane, so the colons line up across tabs.
 const LABEL_WIDTH: f64 = 180.0;
@@ -26,6 +27,11 @@ pub(super) struct SettingsWindow {
     font_label: Retained<NSTextField>,
     remote_images: Retained<NSButton>,
     restart_note: Retained<NSGridRow>,
+    terminal: Retained<NSPopUpButton>,
+    /// `terminal` 팝업의 항목별 값. 내장 터미널, 시스템 기본값(빈 값), 설치된 앱 순서입니다.
+    terminal_ids: Vec<&'static str>,
+    pub shell: Retained<NSTextField>,
+    pub terminal_font: Retained<NSTextField>,
 }
 
 impl SettingsWindow {
@@ -54,6 +60,34 @@ impl SettingsWindow {
             &[s.mode_text, s.mode_preview],
             usize::from(settings.markdown_preview),
         );
+
+        let mut terminal_ids = vec![terminal::BUILTIN, ""];
+        let mut titles = vec![s.terminal_builtin, s.terminal_default];
+        for (id, name) in terminal::installed() {
+            terminal_ids.push(id);
+            titles.push(name);
+        }
+        let saved = ssh_store::terminal();
+        let selected = terminal_ids.iter().position(|id| *id == saved);
+        let terminal_popup = popup(&titles, selected.unwrap_or(0));
+        // Delegate implements changeTerminal: with the single sender argument.
+        unsafe { terminal_popup.setAction(Some(sel!(changeTerminal:))) };
+
+        // 내장 터미널의 글자 입력란. 비워 두면 `placeholder`처럼 동작합니다.
+        let field = |value: &str, placeholder: &str| {
+            let field = NSTextField::textFieldWithString(&NSString::from_str(value), mtm);
+            field.setPlaceholderString(Some(&NSString::from_str(placeholder)));
+            field
+                .widthAnchor()
+                .constraintEqualToConstant(220.0)
+                .setActive(true);
+            // 대리자는 앱이 끝날 때까지 살아 있습니다.
+            unsafe { field.setDelegate(Some(ProtocolObject::from_ref(delegate))) };
+            field
+        };
+        let fallback = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_owned());
+        let shell = field(&ssh_store::shell(), &fallback);
+        let terminal_font = field(&ssh_store::font(), "JetBrainsMono Nerd Font");
 
         let font_size = NSStepper::new(mtm);
         font_size.setMinValue(MIN_FONT_SIZE);
@@ -112,11 +146,32 @@ impl SettingsWindow {
             ],
         );
 
+        let ssh = form(
+            mtm,
+            &[
+                [&label(s.terminal), &terminal_popup],
+                [&label(s.shell), &shell],
+                [&label(s.terminal_font), &terminal_font],
+            ],
+        );
+
+        let panes = [
+            (pane(mtm, &general), s.general, "gearshape"),
+            (pane(mtm, &text), s.mode_text, "textformat.size"),
+            (pane(mtm, &markdown), s.markdown, "doc.richtext"),
+            (pane(mtm, &ssh), "SSH", "terminal"),
+        ];
+        // 탭을 바꿔도 창 크기가 따라가지 않으므로, 가장 높은 탭에 모두 맞춥니다.
+        let height = panes
+            .iter()
+            .map(|(pane, ..)| pane.fittingSize().height)
+            .fold(0.0, f64::max);
         let tabs = NSTabViewController::new(mtm);
         tabs.setTabStyle(NSTabViewControllerTabStyle::Toolbar);
-        tabs.addTabViewItem(&tab(mtm, &general, s.general, "gearshape"));
-        tabs.addTabViewItem(&tab(mtm, &text, s.mode_text, "textformat.size"));
-        tabs.addTabViewItem(&tab(mtm, &markdown, s.markdown, "doc.richtext"));
+        for (pane, title, symbol) in &panes {
+            let size = NSSize::new(PANE_WIDTH, height);
+            tabs.addTabViewItem(&tab(mtm, pane, size, title, symbol));
+        }
 
         // Retained by this struct and reused after close.
         let window = NSWindow::windowWithContentViewController(&tabs);
@@ -134,6 +189,10 @@ impl SettingsWindow {
             font_label,
             remote_images,
             restart_note,
+            terminal: terminal_popup,
+            terminal_ids,
+            shell,
+            terminal_font,
         }
     }
 
@@ -162,6 +221,15 @@ impl SettingsWindow {
         }
     }
 
+    /// 선택한 터미널.
+    pub fn terminal(&self) -> &'static str {
+        usize::try_from(self.terminal.indexOfSelectedItem())
+            .ok()
+            .and_then(|index| self.terminal_ids.get(index))
+            .copied()
+            .unwrap_or("")
+    }
+
     pub fn set_restart_note_visible(&self, visible: bool) {
         self.restart_note.setHidden(!visible);
     }
@@ -180,12 +248,7 @@ fn form(mtm: MainThreadMarker, rows: &[[&NSView; 2]]) -> Retained<NSGridView> {
     grid
 }
 
-fn tab(
-    mtm: MainThreadMarker,
-    form: &NSGridView,
-    title: &str,
-    symbol: &str,
-) -> Retained<NSTabViewItem> {
+fn pane(mtm: MainThreadMarker, form: &NSGridView) -> Retained<NSStackView> {
     let pane = NSStackView::stackViewWithViews(&NSArray::<NSView>::from_slice(&[form]), mtm);
     pane.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
     pane.setAlignment(NSLayoutAttribute::Leading);
@@ -195,10 +258,19 @@ fn tab(
         bottom: 24.0,
         right: 30.0,
     });
-    let size = NSSize::new(PANE_WIDTH, pane.fittingSize().height);
+    pane
+}
+
+fn tab(
+    mtm: MainThreadMarker,
+    pane: &NSStackView,
+    size: NSSize,
+    title: &str,
+    symbol: &str,
+) -> Retained<NSTabViewItem> {
     pane.setFrameSize(size);
     let controller = NSViewController::new(mtm);
-    controller.setView(&pane);
+    controller.setView(pane);
     controller.setPreferredContentSize(size);
     // The tab view controller shows the selected pane's title as the window title.
     controller.setTitle(Some(&NSString::from_str(title)));

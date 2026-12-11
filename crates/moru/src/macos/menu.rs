@@ -41,15 +41,49 @@ pub(super) fn install(app: &NSApplication, delegate: &Delegate) {
             ns_string!("o"),
         );
         open.setTarget(Some(delegate));
+        // 대문자 키는 Shift를 포함합니다(⇧⌘K).
+        let ssh = file.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.ssh_menu),
+            Some(sel!(showConnections:)),
+            ns_string!("K"),
+        );
+        ssh.setTarget(Some(delegate));
+        let toggle = file.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.terminal_toggle),
+            Some(sel!(toggleTerminal:)),
+            ns_string!("t"),
+        );
+        toggle.setTarget(Some(delegate));
+        let files = file.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.files_toggle),
+            Some(sel!(toggleFileList:)),
+            ns_string!("["),
+        );
+        files.setTarget(Some(delegate));
         file.addItemWithTitle_action_keyEquivalent(
             &NSString::from_str(s.close_window),
             Some(sel!(performClose:)),
             ns_string!("w"),
         );
         edit.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.undo),
+            Some(sel!(undo:)),
+            ns_string!("z"),
+        );
+        edit.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.cut),
+            Some(sel!(cut:)),
+            ns_string!("x"),
+        );
+        edit.addItemWithTitle_action_keyEquivalent(
             &NSString::from_str(s.copy),
             Some(sel!(copy:)),
             ns_string!("c"),
+        );
+        edit.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.paste),
+            Some(sel!(paste:)),
+            ns_string!("v"),
         );
         edit.addItemWithTitle_action_keyEquivalent(
             &NSString::from_str(s.select_all),
