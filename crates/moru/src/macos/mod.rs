@@ -1,4 +1,5 @@
 mod askpass;
+mod drop;
 mod file;
 mod files_sidebar;
 mod info;
@@ -44,9 +45,9 @@ use objc2_app_kit::{
     NSSplitViewDelegate, NSTextFieldDelegate, NSView, NSWindow, NSWindowOrderingMode,
 };
 use objc2_app_kit::{
-    NSBeep, NSControlStateValueOff, NSControlStateValueOn, NSDocumentController, NSDragOperation,
-    NSDraggingInfo, NSMenuItem, NSMenuItemValidation, NSPasteboard, NSPasteboardNameFind,
-    NSPasteboardTypeString, NSWindowDelegate, NSWorkspace,
+    NSBeep, NSControlStateValueOff, NSControlStateValueOn, NSDocumentController, NSDraggingInfo,
+    NSMenuItem, NSMenuItemValidation, NSPasteboard, NSPasteboardNameFind, NSPasteboardTypeString,
+    NSWindowDelegate, NSWorkspace,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSInteger, NSNotification, NSObject, NSObjectProtocol, NSString,
@@ -246,23 +247,6 @@ define_class!(
             if let Some(pane) = ui.pane_holding(&view).filter(|p| !p.is_focused()) {
                 ui.focus(&pane);
             }
-        }
-    }
-
-    // NSWindow hands dragging-destination messages to its delegate when no view takes them.
-    impl Delegate {
-        #[unsafe(method(draggingEntered:))]
-        fn drag_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-            if dropped_file(info).is_some() {
-                NSDragOperation::Copy
-            } else {
-                NSDragOperation::None
-            }
-        }
-
-        #[unsafe(method(performDragOperation:))]
-        fn drop_file(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-            self.open_dropped(info)
         }
     }
 
@@ -661,19 +645,18 @@ impl Delegate {
         })
     }
 
-    fn open_dropped(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+    /// Opens a file dropped on the pane whose root is `target`.
+    fn open_dropped(&self, info: &ProtocolObject<dyn NSDraggingInfo>, target: &NSView) -> bool {
         let Some(url) = dropped_file(info) else {
             return false;
         };
-        let ui = info
-            .draggingDestinationWindow()
+        let ui = target
+            .window()
             .and_then(|window| self.window_for(&window))
             .unwrap_or_else(|| self.ui());
         // An empty pane takes the file; one already showing a document keeps it, and the
         // file opens in a new tab beside it.
-        let pane = ui
-            .pane_at(info.draggingLocation())
-            .unwrap_or_else(|| ui.focused());
+        let pane = ui.pane_holding(target).unwrap_or_else(|| ui.focused());
         let pane = if pane.file.borrow().is_some() {
             self.tab_beside(&ui).focused()
         } else {
@@ -956,7 +939,7 @@ fn encoding_tag(encoding: Encoding) -> isize {
 }
 
 /// The first non-folder file URL on a drag's pasteboard.
-fn dropped_file(info: &ProtocolObject<dyn NSDraggingInfo>) -> Option<Retained<NSURL>> {
+pub(super) fn dropped_file(info: &ProtocolObject<dyn NSDraggingInfo>) -> Option<Retained<NSURL>> {
     // NSURL is a pasteboard-readable class; no reading options are needed for file URLs.
     let items = unsafe {
         info.draggingPasteboard()

@@ -13,10 +13,10 @@ use objc2_app_kit::{
     NSAccessibility, NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance,
     NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBackingStoreType, NSBox, NSBoxType, NSButton,
     NSClickGestureRecognizer, NSColor, NSFont, NSImage, NSImageSymbolConfiguration, NSImageView,
-    NSLayoutAttribute, NSLayoutGuide, NSLayoutYAxisAnchor, NSPasteboardTypeFileURL,
-    NSSegmentedControl, NSSplitView, NSSplitViewDividerStyle, NSStackView, NSTextField,
-    NSTitlebarAccessoryViewController, NSTitlebarSeparatorStyle, NSUserInterfaceLayoutOrientation,
-    NSView, NSVisualEffectMaterial, NSVisualEffectView, NSWindow, NSWindowStyleMask, NSWorkspace,
+    NSLayoutAttribute, NSLayoutGuide, NSLayoutYAxisAnchor, NSSegmentedControl, NSSplitView,
+    NSSplitViewDividerStyle, NSStackView, NSTextField, NSTitlebarAccessoryViewController,
+    NSTitlebarSeparatorStyle, NSUserInterfaceLayoutOrientation, NSView, NSVisualEffectMaterial,
+    NSVisualEffectView, NSWindow, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     ns_string, MainThreadMarker, NSArray, NSNumber, NSObjectNSKeyValueCoding, NSPoint, NSRect,
@@ -77,9 +77,7 @@ impl ReaderWindow {
         window.setBackgroundColor(Some(&paper()));
         // Empty window: no content behind the bar, so let the paper run through it.
         window.setTitlebarAppearsTransparent(true);
-        // A file dropped anywhere on the window opens; the delegate takes the drag.
         window.setDelegate(Some(ProtocolObject::from_ref(delegate)));
-        window.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
         window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::Line);
         window.setContentMinSize(NSSize::new(660.0, 320.0));
         window.setTabbingIdentifier(ns_string!("moru"));
@@ -240,15 +238,6 @@ impl ReaderWindow {
             .find(|pane| view.isDescendantOf(&pane.root))
     }
 
-    /// The pane under `point`, given in window coordinates.
-    pub fn pane_at(&self, point: NSPoint) -> Option<Rc<Pane>> {
-        self.panes().into_iter().find(|pane| {
-            let local = pane.root.convertPoint_fromView(point, None);
-            let size = pane.root.bounds().size;
-            (0.0..=size.width).contains(&local.x) && (0.0..=size.height).contains(&local.y)
-        })
-    }
-
     /// 터미널을 넣을 칸과, 터미널을 보이는 동안 숨길 화면.
     pub fn terminal_parts(&self) -> (Retained<NSView>, [Retained<NSView>; 1]) {
         let panes: &NSView = &self.panes_view;
@@ -342,15 +331,15 @@ fn split(
     (sidebar, content, status_bar)
 }
 
-pub(super) fn markdown_view(mtm: MainThreadMarker, frame: NSRect) -> Retained<WKWebView> {
+pub(super) fn markdown_view(delegate: &Delegate, frame: NSRect) -> Retained<WKWebView> {
+    let mtm = delegate.mtm();
     // Plain WebKit objects created on the main thread; scripts in documents never run.
     unsafe {
         let page = WKWebpagePreferences::new(mtm);
         page.setAllowsContentJavaScript(false);
         let configuration = WKWebViewConfiguration::new(mtm);
         configuration.setDefaultWebpagePreferences(Some(&page));
-        let view =
-            WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &configuration);
+        let view = super::drop::web_view(delegate, frame, &configuration);
         // The default white page flashes in dark mode while a document loads; show the paper instead.
         view.setValue_forKey(
             Some(&NSNumber::new_bool(false)),

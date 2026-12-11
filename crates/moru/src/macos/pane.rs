@@ -77,9 +77,11 @@ impl Pane {
         line_numbers: Rc<Cell<bool>>,
     ) -> Rc<Self> {
         let mtm = delegate.mtm();
-        let root = NSView::new(mtm);
+        let root = super::drop::pane_root(delegate);
         // In the window before any view inside is pinned below the title bar, or AppKit throws.
         parent.addArrangedSubview(&root);
+        // Registered once in the window, where AppKit routes drags to it.
+        super::drop::accept(&root);
         let welcome = welcome_view(delegate, &root);
         let reader = NSView::new(mtm);
         fill(&root, &reader, 0.0, 0.0);
@@ -95,7 +97,7 @@ impl Pane {
         text.setSelectable(true);
         text.setUsesFindBar(true);
         text.setIncrementalSearchingEnabled(true);
-        // A text view takes file drops itself; let them fall through to the window.
+        // A text view takes file drops itself; let them fall through to the pane.
         text.unregisterDraggedTypes();
         text.setTextContainerInset(NSSize::new(28.0, 20.0));
         text.setBackgroundColor(&paper());
@@ -117,16 +119,14 @@ impl Pane {
         if let Some(view) = &preview {
             fill_below(&reader, view, top, FOOTER_HEIGHT);
             view.setHidden(true);
-            // Let a dropped file fall through to the window, which opens it.
+            // Let a dropped file fall through to the pane, which opens it.
             view.unregisterDraggedTypes();
         }
-        let markdown_view = markdown_view(mtm, scroll.frame());
+        let markdown_view = markdown_view(delegate, scroll.frame());
         // The delegate outlives the window and implements the navigation policy method.
         unsafe { markdown_view.setNavigationDelegate(Some(ProtocolObject::from_ref(delegate))) };
         fill_below(&reader, &markdown_view, top, FOOTER_HEIGHT);
         markdown_view.setHidden(true);
-        // WebKit would load a dropped file as a page; the window opens it instead.
-        markdown_view.unregisterDraggedTypes();
 
         let s = strings();
         let status = NSTextField::labelWithString(ns_string!(""), mtm);
