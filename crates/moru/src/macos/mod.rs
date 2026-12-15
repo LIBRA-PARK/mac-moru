@@ -8,6 +8,7 @@ mod markdown;
 mod menu;
 mod pane;
 mod pty;
+mod pty_exec;
 mod search;
 mod search_panel;
 mod settings;
@@ -900,6 +901,10 @@ impl Delegate {
 }
 
 pub(super) fn run() -> ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new(pty::EXEC_ARG)) {
+        return pty_exec::run(args);
+    }
     // ssh가 비밀번호를 물으려고 부른 실행이면 창 없이 답하고 끝냅니다.
     // 잘린 경로는 UTF-8이 아닐 수 있습니다.
     if let (Ok(id), Some(prompt)) = (std::env::var(ssh::ASKPASS_ID), std::env::args_os().nth(1)) {

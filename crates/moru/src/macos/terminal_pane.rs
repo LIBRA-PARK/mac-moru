@@ -17,7 +17,6 @@ use objc2_web_kit::{
 };
 use std::cell::{Cell, OnceCell, RefCell};
 use std::io;
-use std::process::Command;
 
 /// 한 번에 화면으로 넘기는 최대 바이트 수.
 const CHUNK: usize = 256 * 1024;
@@ -345,7 +344,7 @@ fn launch(host: &Host) -> io::Result<Pty> {
     let exe = std::env::current_exe()?;
     let script = ssh::script(host, &home, &exe.to_string_lossy(), strings().ssh_failed);
     let path = terminal::write_script(&script)?;
-    let mut command = Command::new(ssh_store::login_shell());
+    let mut command = Pty::command(&exe, ssh_store::login_shell());
     command
         .args(["-l", "-i", "-c"])
         .arg(format!(
