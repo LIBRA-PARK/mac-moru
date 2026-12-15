@@ -1,8 +1,8 @@
-use super::strings::strings;
+use super::strings::{strings, Strings};
 use super::Delegate;
 use block2::DynBlock;
 use objc2::rc::Retained;
-use objc2::runtime::Bool;
+use objc2::runtime::{Bool, Sel};
 use objc2::{define_class, msg_send, sel, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSDocument, NSDocumentController, NSEventModifierFlags, NSMenu, NSMenuItem,
@@ -106,27 +106,15 @@ pub(super) fn install(app: &NSApplication, delegate: &Delegate) {
             ns_string!("i"),
         )
         .setTarget(Some(delegate));
-        file.addItemWithTitle_action_keyEquivalent(
-            &NSString::from_str(s.reveal_in_finder),
-            Some(sel!(revealInFinder:)),
-            ns_string!("R"),
-        )
-        .setTarget(Some(delegate));
-        let copy_path = file.addItemWithTitle_action_keyEquivalent(
-            &NSString::from_str(s.copy_path),
-            Some(sel!(copyPath:)),
-            ns_string!("c"),
-        );
-        copy_path.setKeyEquivalentModifierMask(
-            NSEventModifierFlags::Option | NSEventModifierFlags::Command,
-        );
-        copy_path.setTarget(Some(delegate));
-        file.addItemWithTitle_action_keyEquivalent(
-            &NSString::from_str(s.open_with),
-            Some(sel!(openWithApp:)),
-            ns_string!(""),
-        )
-        .setTarget(Some(delegate));
+        for (title, action, key, flags) in finder_tools(s) {
+            let item = file.addItemWithTitle_action_keyEquivalent(
+                &NSString::from_str(title),
+                Some(action),
+                &NSString::from_str(key),
+            );
+            item.setKeyEquivalentModifierMask(flags);
+            item.setTarget(Some(delegate));
+        }
         // 대문자 키는 Shift를 포함합니다(⇧⌘K).
         let ssh = file.addItemWithTitle_action_keyEquivalent(
             &NSString::from_str(s.ssh_menu),
@@ -319,9 +307,73 @@ pub(super) fn shortcut_label(key: &str, flags: NSEventModifierFlags) -> String {
         + &key.to_uppercase()
 }
 
+/// File menu items that act on the open file: title, action, key and modifiers.
+pub(super) fn finder_tools(
+    s: &Strings,
+) -> Vec<(&'static str, Sel, &'static str, NSEventModifierFlags)> {
+    let command = NSEventModifierFlags::Command;
+    vec![
+        // An uppercase key includes Shift (⇧⌘R).
+        (s.reveal_in_finder, sel!(revealInFinder:), "R", command),
+        (
+            s.copy_path,
+            sel!(copyPath:),
+            "c",
+            command | NSEventModifierFlags::Option,
+        ),
+        (s.open_with, sel!(openWithApp:), "", command),
+    ]
+}
+
+/// Whether a menu action needs a file open in the focused pane.
+pub(super) fn needs_open_file(action: Sel) -> bool {
+    [sel!(revealInFinder:), sel!(copyPath:), sel!(openWithApp:)].contains(&action)
+}
+
+/// Whether `url` is an application bundle that files can be opened with.
+pub(super) fn is_app_bundle(url: &NSURL) -> bool {
+    url.pathExtension()
+        .is_some_and(|ext| ext.to_string().eq_ignore_ascii_case("app"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_menu_offers_finder_tools_with_their_shortcuts() {
+        use super::super::strings::KOREAN;
+        let shown: Vec<_> = finder_tools(&KOREAN)
+            .iter()
+            .map(|(title, action, key, flags)| (*title, *action, shortcut_label(key, *flags)))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Finder에서 보기", sel!(revealInFinder:), "⇧⌘R".to_owned()),
+                ("경로 복사", sel!(copyPath:), "⌥⌘C".to_owned()),
+                ("다른 앱으로 열기…", sel!(openWithApp:), String::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn finder_tools_need_an_open_file() {
+        for action in [sel!(revealInFinder:), sel!(copyPath:), sel!(openWithApp:)] {
+            assert!(needs_open_file(action), "{action:?}");
+        }
+        assert!(!needs_open_file(sel!(openDocument:)));
+        assert!(!needs_open_file(sel!(showFileInfo:)));
+    }
+
+    #[test]
+    fn opens_files_only_with_app_bundles() {
+        let url = |path: &str| NSURL::fileURLWithPath(&NSString::from_str(path));
+        assert!(is_app_bundle(&url("/Applications/TextEdit.app")));
+        assert!(is_app_bundle(&url("/Applications/Old.APP")));
+        assert!(!is_app_bundle(&url("/Applications/notes.txt")));
+        assert!(!is_app_bundle(&url("/Applications")));
+    }
 
     #[test]
     fn labels_shortcuts_like_the_menu_bar() {

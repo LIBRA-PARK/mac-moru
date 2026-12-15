@@ -113,10 +113,7 @@ define_class!(
                 let current = pane.file.borrow();
                 return Bool::new(current.as_ref().is_some_and(|f| f.encoding.is_some()));
             }
-            if [sel!(revealInFinder:), sel!(copyPath:), sel!(openWithApp:)]
-                .iter()
-                .any(|s| action == Some(*s))
-            {
+            if action.is_some_and(menu::needs_open_file) {
                 return Bool::new(self.open_url().is_some());
             }
             if action == Some(sel!(splitPane:)) {
@@ -506,10 +503,7 @@ define_class!(
             if panel.runModal() != NSModalResponseOK {
                 return;
             }
-            let app = panel
-                .URL()
-                .filter(|app| app.pathExtension().is_some_and(|e| e.to_string() == "app"));
-            let Some(app) = app else {
+            let Some(app) = panel.URL().filter(|app| menu::is_app_bundle(app)) else {
                 NSBeep();
                 return;
             };
