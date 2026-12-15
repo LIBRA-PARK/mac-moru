@@ -173,3 +173,75 @@ fn dos_time(date: u16, time: u16) -> Option<(u16, u8, u8, u8, u8, u8)> {
         )
     })
 }
+
+// shortcut: entries are unpacked whole in memory; stream them if previews need bigger parts.
+const MAX_UNPACKED: u64 = 64 << 20;
+
+/// The unpacked bytes of `entry`: stored, or deflated (unpacked with macOS's Compression).
+pub fn zip_read<R: Read + Seek>(file: &mut R, entry: &ZipEntry) -> io::Result<Vec<u8>> {
+    if entry.size > MAX_UNPACKED || entry.compressed > MAX_UNPACKED {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "ZIP entry too large",
+        ));
+    }
+    let header = read_at(file, entry.local_offset, 30)?;
+    if u32_at(&header, 0)? != 0x0403_4b50 {
+        return Err(bad());
+    }
+    let skip = 30 + u64::from(u16_at(&header, 26)?) + u64::from(u16_at(&header, 28)?);
+    let packed = read_at(file, entry.local_offset + skip, entry.compressed)?;
+    match entry.method {
+        0 => Ok(packed),
+        8 => inflate(&packed, entry.size as usize),
+        _ => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "ZIP compression method",
+        )),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn inflate(packed: &[u8], size: usize) -> io::Result<Vec<u8>> {
+    #[link(name = "compression")]
+    unsafe extern "C" {
+        fn compression_decode_buffer(
+            dst: *mut u8,
+            dst_size: usize,
+            src: *const u8,
+            src_size: usize,
+            scratch: *mut std::ffi::c_void,
+            algorithm: u32,
+        ) -> usize;
+    }
+    /// Raw DEFLATE, as ZIP stores it.
+    const COMPRESSION_ZLIB: u32 = 0x205;
+    if size == 0 {
+        return Ok(Vec::new());
+    }
+    let mut out = vec![0u8; size];
+    // SAFETY: both buffers are valid for the lengths passed; a null scratch buffer asks the
+    // library to allocate its own.
+    let written = unsafe {
+        compression_decode_buffer(
+            out.as_mut_ptr(),
+            size,
+            packed.as_ptr(),
+            packed.len(),
+            std::ptr::null_mut(),
+            COMPRESSION_ZLIB,
+        )
+    };
+    if written != size {
+        return Err(bad());
+    }
+    Ok(out)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn inflate(_: &[u8], _: usize) -> io::Result<Vec<u8>> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "deflate needs macOS",
+    ))
+}

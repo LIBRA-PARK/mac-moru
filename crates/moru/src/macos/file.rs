@@ -1,7 +1,9 @@
 use super::markdown;
 use super::strings::strings;
 use super::structured::{self, Kind};
-use moru_reader::{zip_entries, Document, Encoding, Page, ZipEntry, PAGE_BYTES};
+use moru_reader::{
+    hwp_preview, hwpx_text, zip_entries, Document, Encoding, Page, ZipEntry, PAGE_BYTES,
+};
 use objc2::rc::Retained;
 use objc2_foundation::{ns_string, NSURL};
 use objc2_uniform_type_identifiers::{
@@ -23,6 +25,13 @@ pub(super) enum Rendered {
     Markdown(String),
     Data(Kind, String),
     Zip(Vec<ZipEntry>),
+    /// A Hangul document's text and picture; `partial` when only the saved preview was read.
+    Hwp {
+        label: &'static str,
+        text: String,
+        image: Option<Vec<u8>>,
+        partial: bool,
+    },
 }
 
 impl Rendered {
@@ -31,6 +40,12 @@ impl Rendered {
             Self::Markdown(source) => markdown::render_html(source, allow_remote_images),
             Self::Data(kind, source) => structured::render_html(*kind, source),
             Self::Zip(entries) => structured::zip_html(entries),
+            Self::Hwp {
+                text,
+                image,
+                partial,
+                ..
+            } => structured::hwp_html(text, image.as_deref(), *partial),
         }
     }
 
@@ -40,6 +55,7 @@ impl Rendered {
             Self::Markdown(_) => strings().markdown,
             Self::Data(kind, _) => kind.label(),
             Self::Zip(_) => "ZIP",
+            Self::Hwp { label, .. } => label,
         }
     }
 }
@@ -88,6 +104,16 @@ impl OpenFile {
                 .and_then(|mut f| zip_entries(&mut f))
                 .ok()
                 .map(Rendered::Zip)
+        } else if ext.as_deref() == Some("hwpx") {
+            let read = std::fs::File::open(&path).and_then(|mut f| hwpx_text(&mut f));
+            read.ok().map(|(text, partial)| Rendered::Hwp {
+                label: "HWPX",
+                text,
+                image: None,
+                partial,
+            })
+        } else if ext.as_deref() == Some("hwp") {
+            read_hwp(&path)
         } else {
             data.and_then(|kind| Some(Rendered::Data(kind, markdown::read_source(&path)?)))
         };
@@ -168,7 +194,9 @@ impl OpenFile {
         match &self.rendered {
             Some(Rendered::Markdown(_)) if markdown_preview => return Mode::Preview,
             // Structured data is what the preview is for; the text view keeps it as written.
-            Some(Rendered::Data(..) | Rendered::Zip(_)) => return Mode::Preview,
+            Some(Rendered::Data(..) | Rendered::Zip(_) | Rendered::Hwp { .. }) => {
+                return Mode::Preview
+            }
             _ => {}
         }
         if self.byte_len() > 0 && self.file_type().as_deref().is_some_and(prefers_preview) {
@@ -301,6 +329,23 @@ fn prefers_preview(file_type: &UTType) -> bool {
     preview_types
         .iter()
         .any(|parent| file_type.conformsToType(parent))
+}
+
+// shortcut: an old HWP file is read whole; past 64 MiB it goes to Quick Look instead.
+const MAX_HWP: u64 = 64 << 20;
+
+/// An old HWP document's saved preview. Its body is compressed records Moru does not read.
+fn read_hwp(path: &std::path::Path) -> Option<Rendered> {
+    if std::fs::metadata(path).ok()?.len() > MAX_HWP {
+        return None;
+    }
+    let (text, image) = hwp_preview(&std::fs::read(path).ok()?)?;
+    Some(Rendered::Hwp {
+        label: "HWP",
+        text,
+        image,
+        partial: true,
+    })
 }
 
 #[cfg(test)]
@@ -495,5 +540,27 @@ mod tests {
         let (file, path) = open_bytes("broken.zip", b"PK\x03\x04 not really");
         assert!(file.rendered.is_none());
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn opens_an_hwpx_document_with_its_body_text() {
+        let section = "<hp:p><hp:t>본문 글자</hp:t></hp:p>".as_bytes();
+        let (file, path) = open_bytes("doc.hwpx", &one_file_zip(b"Contents/section0.xml", section));
+        let rendered = file.rendered.as_ref().expect("HWPX preview");
+        assert_eq!(rendered.label(), "HWPX");
+        let html = rendered.html(false);
+        assert!(html.contains("본문 글자"));
+        assert!(!html.contains(super::strings().hwp_partial));
+        assert!(file.initial_mode(false) == Mode::Preview);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn leaves_unreadable_hangul_documents_to_quick_look() {
+        for name in ["broken.hwp", "broken.hwpx"] {
+            let (file, path) = open_bytes(name, b"not a Hangul document");
+            assert!(file.rendered.is_none(), "{name}");
+            std::fs::remove_file(&path).unwrap();
+        }
     }
 }

@@ -171,6 +171,7 @@ pub(super) struct Strings {
     pub parse_error: fn(&str, usize, usize) -> String,
     pub rows_shown: fn(usize, usize) -> String,
     pub zip_columns: [&'static str; 4],
+    pub hwp_partial: &'static str,
     pub zip_summary: fn(usize, usize, u64) -> String,
     pub cannot_open: fn(&str) -> String,
     pub page_range: fn(u64) -> String,
@@ -341,6 +342,7 @@ pub(super) static KOREAN: Strings = Strings {
     },
     rows_shown: |shown, total| format!("{}행 중 처음 {}행만 표로 보여 줍니다.", grouped(total as u64), grouped(shown as u64)),
     zip_columns: ["이름", "크기", "압축된 크기", "수정일"],
+    hwp_partial: "HWP 문서는 한컴오피스가 함께 저장해 둔 첫 부분 미리보기만 보여 줍니다.",
     zip_summary: |files, folders, total| format!("파일 {}개 · 폴더 {}개 · 풀면 {}바이트", grouped(files as u64), grouped(folders as u64), grouped(total)),
     cannot_open: |name| format!("‘{name}’ 파일을 열 수 없습니다"),
     page_range: |n| format!("1에서 {n} 사이의 페이지 번호를 입력하세요."),
@@ -519,6 +521,7 @@ pub(super) static ENGLISH: Strings = Strings {
         )
     },
     zip_columns: ["Name", "Size", "Packed", "Modified"],
+    hwp_partial: "HWP files show only the opening preview Hancom Office saved with them.",
     zip_summary: |files, folders, total| {
         format!(
             "{} files · {} folders · {} bytes unpacked",
