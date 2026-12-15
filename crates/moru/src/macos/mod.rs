@@ -35,6 +35,7 @@ use self::ssh_window::SshWindow;
 use self::strings::{error_text, strings};
 use self::terminal_pane::TerminalPane;
 use self::window::ReaderWindow;
+use dispatch2::{run_on_main, MainThreadBound};
 use moru_reader::Encoding;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, Bool, ProtocolObject};
@@ -60,8 +61,11 @@ use objc2_web_kit::{
 use pane::Pane;
 use settings::Settings;
 use std::cell::{Cell, OnceCell, RefCell};
+use std::io;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 struct State {
@@ -430,17 +434,41 @@ define_class!(
             let pane = self.pane();
             let current = pane.file.borrow();
             let Some(file) = current.as_ref() else { return };
-            let (name, text, hash) = info::describe(file);
+            let (name, text) = info::describe(file);
+            let path = file.url.to_file_path().unwrap_or_default();
             drop(current);
             let s = strings();
-            let alert = NSAlert::new(self.mtm());
+            let mtm = self.mtm();
+            let alert = NSAlert::new(mtm);
             alert.setMessageText(&NSString::from_str(&name));
-            alert.setInformativeText(&NSString::from_str(&text));
+            let lines = move |hash: Option<&io::Result<String>>| format!("{text}\n{}", info::hash_line(hash));
+            alert.setInformativeText(&NSString::from_str(&lines(None)));
             alert.addButtonWithTitle(&NSString::from_str(s.ok));
-            if hash.is_some() {
-                alert.addButtonWithTitle(&NSString::from_str(s.copy_hash));
-            }
+            let copy = alert.addButtonWithTitle(&NSString::from_str(s.copy_hash));
+            copy.setEnabled(false);
+            // The window shows at once; the hash fills in when the file has been read.
+            let stop = Arc::new(AtomicBool::new(false));
+            let done = Arc::new(Mutex::new(None));
+            let views = MainThreadBound::new((alert.clone(), copy), mtm);
+            let (stop_hashing, hashed) = (stop.clone(), done.clone());
+            std::thread::spawn(move || {
+                let result = info::sha256(&path, &stop_hashing);
+                let interrupted = matches!(&result, Err(e) if e.kind() == io::ErrorKind::Interrupted);
+                let text = lines(Some(&result));
+                *hashed.lock().unwrap() = result.ok();
+                // Always back on the main thread, which owns the views and drops them.
+                run_on_main(move |mtm| {
+                    let (alert, copy) = views.get(mtm);
+                    if !interrupted {
+                        alert.setInformativeText(&NSString::from_str(&text));
+                        copy.setEnabled(hashed.lock().unwrap().is_some());
+                        alert.layout();
+                    }
+                });
+            });
             let response = alert.runModal();
+            stop.store(true, Ordering::Relaxed);
+            let hash = done.lock().unwrap().clone();
             if let Some(hash) = hash.filter(|_| response == NSAlertSecondButtonReturn) {
                 let board = NSPasteboard::generalPasteboard();
                 board.clearContents();
