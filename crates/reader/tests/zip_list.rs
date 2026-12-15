@@ -95,3 +95,64 @@ fn rejects_files_that_are_not_zips() {
     cut.truncate(cut.len() - 30);
     assert!(zip_entries(&mut Cursor::new(cut)).is_err());
 }
+
+/// `zip` rewritten as ZIP64: every size and offset in the extra field and the ZIP64 end records.
+fn zip64(name: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend(0x04034b50u32.to_le_bytes());
+    out.extend([45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    out.extend((data.len() as u32).to_le_bytes());
+    out.extend((data.len() as u32).to_le_bytes());
+    out.extend((name.len() as u16).to_le_bytes());
+    out.extend(0u16.to_le_bytes());
+    out.extend(name);
+    out.extend(data);
+    let start = out.len() as u64;
+    let mut central = Vec::new();
+    central.extend(0x02014b50u32.to_le_bytes());
+    central.extend([45, 0, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    central.extend(u32::MAX.to_le_bytes());
+    central.extend(u32::MAX.to_le_bytes());
+    central.extend((name.len() as u16).to_le_bytes());
+    central.extend(28u16.to_le_bytes());
+    // Comment length, disk, internal attributes; the extra length is already written.
+    central.extend([0u8; 6]);
+    central.extend(0u32.to_le_bytes());
+    central.extend(u32::MAX.to_le_bytes());
+    central.extend(name);
+    central.extend(1u16.to_le_bytes());
+    central.extend(24u16.to_le_bytes());
+    central.extend((data.len() as u64 + 0x1_0000_0000).to_le_bytes());
+    central.extend((data.len() as u64).to_le_bytes());
+    central.extend(0u64.to_le_bytes());
+    out.extend(&central);
+    let end64 = out.len() as u64;
+    out.extend(0x06064b50u32.to_le_bytes());
+    out.extend(44u64.to_le_bytes());
+    out.extend([45, 0, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    out.extend(1u64.to_le_bytes());
+    out.extend(1u64.to_le_bytes());
+    out.extend((central.len() as u64).to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend(0x07064b50u32.to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    out.extend(end64.to_le_bytes());
+    out.extend(1u32.to_le_bytes());
+    out.extend(0x06054b50u32.to_le_bytes());
+    out.extend([0u8; 4]);
+    out.extend(u16::MAX.to_le_bytes());
+    out.extend(u16::MAX.to_le_bytes());
+    out.extend(u32::MAX.to_le_bytes());
+    out.extend(u32::MAX.to_le_bytes());
+    out.extend(0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn reads_zip64_sizes_and_end_records() {
+    let entries = zip_entries(&mut Cursor::new(zip64(b"big.bin", b"abc"))).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "big.bin");
+    assert_eq!((entries[0].size, entries[0].compressed), (0x1_0000_0003, 3));
+    assert_eq!(entries[0].local_offset, 0);
+}

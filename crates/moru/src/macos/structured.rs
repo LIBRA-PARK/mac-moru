@@ -72,29 +72,6 @@ pub(super) fn render_html(kind: Kind, source: &str) -> String {
     page(&body)
 }
 
-/// The preview of a ZIP archive: a summary line and a table of its entries.
-pub(super) fn zip_html(entries: &[ZipEntry]) -> String {
-    let s = strings();
-    let folders = entries.iter().filter(|e| e.is_folder()).count();
-    let total = entries.iter().map(|e| e.size).sum();
-    let mut rows = vec![s.zip_columns.map(str::to_owned).to_vec()];
-    rows.extend(entries.iter().map(|e| {
-        let modified = e.modified.map_or_else(String::new, |(y, mo, d, h, mi, _)| {
-            format!("{y}-{mo:02}-{d:02} {h:02}:{mi:02}")
-        });
-        let size = |n| {
-            if e.is_folder() {
-                String::new()
-            } else {
-                (s.bytes)(n)
-            }
-        };
-        vec![e.name.clone(), size(e.size), size(e.compressed), modified]
-    }));
-    let summary = (s.zip_summary)(entries.len() - folders, folders, total);
-    page(&format!("<p>{}</p>{}", escape(&summary), table(&rows)))
-}
-
 /// A whole HTML page around `body`, in the markdown preview's look.
 fn page(body: &str) -> String {
     format!(
@@ -103,6 +80,29 @@ fn page(body: &str) -> String {
          <style>{}{DATA_STYLE}</style></head><body class=\"data\">\n{body}</body></html>\n",
         markdown::STYLE
     )
+}
+
+/// The preview of a ZIP archive: a summary line and a table of its entries.
+pub(super) fn zip_html(entries: &[ZipEntry]) -> String {
+    let s = strings();
+    let folders = entries.iter().filter(|e| e.is_folder()).count();
+    let total = entries.iter().map(|e| e.size).sum();
+    let mut rows = vec![s.zip_columns.map(str::to_owned).to_vec()];
+    rows.extend(entries.iter().map(|e| {
+        let size = |n| {
+            if e.is_folder() {
+                String::new()
+            } else {
+                (s.bytes)(n)
+            }
+        };
+        let modified = e.modified.map_or_else(String::new, |(y, mo, d, h, mi, _)| {
+            format!("{y}-{mo:02}-{d:02} {h:02}:{mi:02}")
+        });
+        vec![e.name.clone(), size(e.size), size(e.compressed), modified]
+    }));
+    let summary = (s.zip_summary)(entries.len() - folders, folders, total);
+    page(&format!("<p>{}</p>{}", escape(&summary), table(&rows)))
 }
 
 fn code(html: &str) -> String {
@@ -521,10 +521,18 @@ mod tests {
             local_offset: 0,
         };
         let html = zip_html(&[entry("docs/", 0), entry("docs/<a>.txt", 1200)]);
-        assert!(html.contains("docs/&lt;a&gt;.txt"));
-        assert!(html.contains("2024-03-05 14:30"));
-        assert!(html.contains(&(strings().zip_summary)(1, 1, 1200)));
-        assert!(html.contains(&(strings().bytes)(600)));
+        let s = strings();
+        assert!(html.contains(&(s.zip_summary)(1, 1, 1200)));
+        assert!(html.contains(&format!("<th>{}</th>", s.zip_columns[0])));
+        assert!(html.contains("<td>docs/&lt;a&gt;.txt</td>"));
+        assert!(html.contains(&format!(
+            "<td>{}</td><td>{}</td>",
+            (s.bytes)(1200),
+            (s.bytes)(600)
+        )));
+        assert!(html.contains("<td>2024-03-05 14:30</td>"));
+        // Folders have no sizes.
+        assert!(html.contains("<td>docs/</td><td></td><td></td>"));
     }
 
     #[test]

@@ -83,7 +83,7 @@ impl OpenFile {
         let rendered = if is_markdown(&url) {
             markdown::read_source(&path).map(Rendered::Markdown)
         } else if matches!(ext.as_deref(), Some("zip" | "jar")) {
-            // Only the directory at the end is read; a broken archive gets Quick Look.
+            // Only the directory at the end is read; a broken archive goes to Quick Look.
             std::fs::File::open(&path)
                 .and_then(|mut f| zip_entries(&mut f))
                 .ok()
@@ -305,7 +305,7 @@ fn prefers_preview(file_type: &UTType) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{belongs_in_recents, first_openable, is_markdown, OpenFile};
+    use super::{belongs_in_recents, first_openable, is_markdown, Mode, OpenFile, Rendered};
     use moru_reader::Encoding;
     use objc2_foundation::{NSString, NSURL};
     use std::io::Write;
@@ -429,6 +429,71 @@ mod tests {
         assert_eq!(file.go_to_line(3).unwrap(), Some(4));
         assert_eq!((file.page_number(), file.first_line), (1, 1));
         assert_eq!(file.go_to_line(10 * half).unwrap(), None);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    fn open_bytes(name: &str, bytes: &[u8]) -> (OpenFile, std::path::PathBuf) {
+        let path = std::env::temp_dir().join(format!("moru-{}-{name}", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        (
+            OpenFile::open(NSURL::from_file_path(&path).unwrap()).unwrap(),
+            path,
+        )
+    }
+
+    /// A ZIP archive holding one stored file.
+    fn one_file_zip(name: &[u8], data: &[u8]) -> Vec<u8> {
+        let mut zip = Vec::new();
+        zip.extend(0x04034b50u32.to_le_bytes());
+        zip.extend([20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        zip.extend((data.len() as u32).to_le_bytes());
+        zip.extend((data.len() as u32).to_le_bytes());
+        zip.extend((name.len() as u16).to_le_bytes());
+        zip.extend(0u16.to_le_bytes());
+        zip.extend(name);
+        zip.extend(data);
+        let start = zip.len() as u32;
+        zip.extend(0x02014b50u32.to_le_bytes());
+        zip.extend([20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        zip.extend((data.len() as u32).to_le_bytes());
+        zip.extend((data.len() as u32).to_le_bytes());
+        zip.extend((name.len() as u16).to_le_bytes());
+        zip.extend([0u8; 12]);
+        zip.extend(0u32.to_le_bytes());
+        zip.extend(name);
+        let size = zip.len() as u32 - start;
+        zip.extend(0x06054b50u32.to_le_bytes());
+        zip.extend([0, 0, 0, 0, 1, 0, 1, 0]);
+        zip.extend(size.to_le_bytes());
+        zip.extend(start.to_le_bytes());
+        zip.extend(0u16.to_le_bytes());
+        zip
+    }
+
+    #[test]
+    fn opens_zip_and_jar_archives_as_a_listing() {
+        for name in ["list.zip", "list.JAR"] {
+            let (file, path) = open_bytes(name, &one_file_zip(b"inside.txt", b"hi"));
+            assert_eq!(
+                file.rendered.as_ref().map(Rendered::label),
+                Some("ZIP"),
+                "{name}"
+            );
+            assert!(file
+                .rendered
+                .as_ref()
+                .unwrap()
+                .html(false)
+                .contains("inside.txt"));
+            assert!(file.initial_mode(false) == Mode::Preview, "{name}");
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+
+    #[test]
+    fn leaves_a_broken_zip_to_quick_look() {
+        let (file, path) = open_bytes("broken.zip", b"PK\x03\x04 not really");
+        assert!(file.rendered.is_none());
         std::fs::remove_file(&path).unwrap();
     }
 }
