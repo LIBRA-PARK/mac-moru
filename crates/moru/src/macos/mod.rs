@@ -61,7 +61,6 @@ use objc2_web_kit::{
 use pane::Pane;
 use settings::Settings;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::io;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -441,8 +440,7 @@ define_class!(
             let mtm = self.mtm();
             let alert = NSAlert::new(mtm);
             alert.setMessageText(&NSString::from_str(&name));
-            let lines = move |hash: Option<&io::Result<String>>| format!("{text}\n{}", info::hash_line(hash));
-            alert.setInformativeText(&NSString::from_str(&lines(None)));
+            alert.setInformativeText(&NSString::from_str(&format!("{text}\n{}", info::hashing_line())));
             alert.addButtonWithTitle(&NSString::from_str(s.ok));
             let copy = alert.addButtonWithTitle(&NSString::from_str(s.copy_hash));
             copy.setEnabled(false);
@@ -452,16 +450,14 @@ define_class!(
             let views = MainThreadBound::new((alert.clone(), copy), mtm);
             let (stop_hashing, hashed) = (stop.clone(), done.clone());
             std::thread::spawn(move || {
-                let result = info::sha256(&path, &stop_hashing);
-                let interrupted = matches!(&result, Err(e) if e.kind() == io::ErrorKind::Interrupted);
-                let text = lines(Some(&result));
-                *hashed.lock().unwrap() = result.ok();
+                let finished = info::hash_finished(&info::sha256(&path, &stop_hashing));
                 // Always back on the main thread, which owns the views and drops them.
                 run_on_main(move |mtm| {
                     let (alert, copy) = views.get(mtm);
-                    if !interrupted {
-                        alert.setInformativeText(&NSString::from_str(&text));
-                        copy.setEnabled(hashed.lock().unwrap().is_some());
+                    if let Some((line, hash)) = finished {
+                        alert.setInformativeText(&NSString::from_str(&format!("{text}\n{line}")));
+                        copy.setEnabled(hash.is_some());
+                        *hashed.lock().unwrap() = hash;
                         alert.layout();
                     }
                 });

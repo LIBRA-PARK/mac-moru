@@ -122,21 +122,60 @@ pub(super) fn describe(file: &OpenFile) -> (String, String) {
     (name, text)
 }
 
-/// The SHA-256 line: the hash, "calculating" while it is `None`, or "unknown" on a read error.
-pub(super) fn hash_line(hash: Option<&io::Result<String>>) -> String {
-    let s = strings();
-    let value = match hash {
-        None => s.info_hashing,
-        Some(Ok(hash)) => hash,
-        Some(Err(_)) => s.info_unknown,
-    };
-    format!("SHA-256: {value}")
+/// The SHA-256 line while the file is still being read.
+pub(super) fn hashing_line() -> String {
+    format!("SHA-256: {}", strings().info_hashing)
+}
+
+/// What File Info shows when hashing ends: the SHA-256 line and the hash to copy, or `None`
+/// when hashing was stopped because the window closed.
+pub(super) fn hash_finished(result: &io::Result<String>) -> Option<(String, Option<String>)> {
+    match result {
+        Ok(hash) => Some((format!("SHA-256: {hash}"), Some(hash.clone()))),
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => None,
+        Err(_) => Some((format!("SHA-256: {}", strings().info_unknown), None)),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{detected_format, sha256};
+    use super::strings;
+    use super::{detected_format, hash_finished, hashing_line, sha256};
+    use std::io;
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn shows_calculating_until_the_hash_is_done() {
+        assert_eq!(
+            hashing_line(),
+            format!("SHA-256: {}", strings().info_hashing)
+        );
+    }
+
+    #[test]
+    fn shows_the_hash_and_offers_to_copy_it() {
+        let done = hash_finished(&Ok("ab12".to_owned()));
+        assert_eq!(
+            done,
+            Some(("SHA-256: ab12".to_owned(), Some("ab12".to_owned())))
+        );
+    }
+
+    #[test]
+    fn shows_unknown_and_no_copy_when_the_file_cannot_be_read() {
+        let error = io::Error::new(io::ErrorKind::NotFound, "gone");
+        let done = hash_finished(&Err(error));
+        assert_eq!(
+            done,
+            Some((format!("SHA-256: {}", strings().info_unknown), None))
+        );
+    }
+
+    #[test]
+    fn leaves_the_window_alone_when_hashing_was_stopped() {
+        let stopped = io::Error::new(io::ErrorKind::Interrupted, "closed");
+        assert_eq!(hash_finished(&Err(stopped)), None);
+    }
 
     #[test]
     fn hashes_a_file_with_sha256() {
