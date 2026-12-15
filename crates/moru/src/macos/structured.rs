@@ -3,6 +3,7 @@
 
 use super::markdown;
 use super::strings::strings;
+use moru_reader::ZipEntry;
 use objc2::AnyThread;
 use objc2_foundation::{NSString, NSXMLDocument, NSXMLNodeOptions};
 
@@ -68,6 +69,34 @@ pub(super) fn render_html(kind: Kind, source: &str) -> String {
             if kind == Kind::Csv { b',' } else { b'\t' },
         )),
     };
+    page(&body)
+}
+
+/// The preview of a ZIP archive: a summary line and a table of its entries.
+pub(super) fn zip_html(entries: &[ZipEntry]) -> String {
+    let s = strings();
+    let folders = entries.iter().filter(|e| e.is_folder()).count();
+    let total = entries.iter().map(|e| e.size).sum();
+    let mut rows = vec![s.zip_columns.map(str::to_owned).to_vec()];
+    rows.extend(entries.iter().map(|e| {
+        let modified = e.modified.map_or_else(String::new, |(y, mo, d, h, mi, _)| {
+            format!("{y}-{mo:02}-{d:02} {h:02}:{mi:02}")
+        });
+        let size = |n| {
+            if e.is_folder() {
+                String::new()
+            } else {
+                (s.bytes)(n)
+            }
+        };
+        vec![e.name.clone(), size(e.size), size(e.compressed), modified]
+    }));
+    let summary = (s.zip_summary)(entries.len() - folders, folders, total);
+    page(&format!("<p>{}</p>{}", escape(&summary), table(&rows)))
+}
+
+/// A whole HTML page around `body`, in the markdown preview's look.
+fn page(body: &str) -> String {
     format!(
         "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\
@@ -480,6 +509,23 @@ pub(super) fn parse_table(text: &str, delimiter: u8) -> Vec<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_zip_entries_in_a_table() {
+        let entry = |name: &str, size| ZipEntry {
+            name: name.to_owned(),
+            size,
+            compressed: size / 2,
+            method: 8,
+            modified: Some((2024, 3, 5, 14, 30, 20)),
+            local_offset: 0,
+        };
+        let html = zip_html(&[entry("docs/", 0), entry("docs/<a>.txt", 1200)]);
+        assert!(html.contains("docs/&lt;a&gt;.txt"));
+        assert!(html.contains("2024-03-05 14:30"));
+        assert!(html.contains(&(strings().zip_summary)(1, 1, 1200)));
+        assert!(html.contains(&(strings().bytes)(600)));
+    }
 
     #[test]
     fn picks_a_format_from_the_extension() {

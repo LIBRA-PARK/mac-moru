@@ -1,7 +1,7 @@
 use super::markdown;
 use super::strings::strings;
 use super::structured::{self, Kind};
-use moru_reader::{Document, Encoding, Page, PAGE_BYTES};
+use moru_reader::{zip_entries, Document, Encoding, Page, ZipEntry, PAGE_BYTES};
 use objc2::rc::Retained;
 use objc2_foundation::{ns_string, NSURL};
 use objc2_uniform_type_identifiers::{
@@ -22,6 +22,7 @@ pub(super) enum Mode {
 pub(super) enum Rendered {
     Markdown(String),
     Data(Kind, String),
+    Zip(Vec<ZipEntry>),
 }
 
 impl Rendered {
@@ -29,6 +30,7 @@ impl Rendered {
         match self {
             Self::Markdown(source) => markdown::render_html(source, allow_remote_images),
             Self::Data(kind, source) => structured::render_html(*kind, source),
+            Self::Zip(entries) => structured::zip_html(entries),
         }
     }
 
@@ -37,6 +39,7 @@ impl Rendered {
         match self {
             Self::Markdown(_) => strings().markdown,
             Self::Data(kind, _) => kind.label(),
+            Self::Zip(_) => "ZIP",
         }
     }
 }
@@ -74,8 +77,17 @@ impl OpenFile {
         let data = url
             .pathExtension()
             .and_then(|e| Kind::for_extension(&e.to_string()));
+        let ext = url
+            .pathExtension()
+            .map(|e| e.to_string().to_ascii_lowercase());
         let rendered = if is_markdown(&url) {
             markdown::read_source(&path).map(Rendered::Markdown)
+        } else if matches!(ext.as_deref(), Some("zip" | "jar")) {
+            // Only the directory at the end is read; a broken archive gets Quick Look.
+            std::fs::File::open(&path)
+                .and_then(|mut f| zip_entries(&mut f))
+                .ok()
+                .map(Rendered::Zip)
         } else {
             data.and_then(|kind| Some(Rendered::Data(kind, markdown::read_source(&path)?)))
         };
@@ -156,7 +168,7 @@ impl OpenFile {
         match &self.rendered {
             Some(Rendered::Markdown(_)) if markdown_preview => return Mode::Preview,
             // Structured data is what the preview is for; the text view keeps it as written.
-            Some(Rendered::Data(..)) => return Mode::Preview,
+            Some(Rendered::Data(..) | Rendered::Zip(_)) => return Mode::Preview,
             _ => {}
         }
         if self.byte_len() > 0 && self.file_type().as_deref().is_some_and(prefers_preview) {
