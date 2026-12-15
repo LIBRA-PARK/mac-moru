@@ -106,6 +106,27 @@ pub(super) fn install(app: &NSApplication, delegate: &Delegate) {
             ns_string!("i"),
         )
         .setTarget(Some(delegate));
+        file.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.reveal_in_finder),
+            Some(sel!(revealInFinder:)),
+            ns_string!("R"),
+        )
+        .setTarget(Some(delegate));
+        let copy_path = file.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.copy_path),
+            Some(sel!(copyPath:)),
+            ns_string!("c"),
+        );
+        copy_path.setKeyEquivalentModifierMask(
+            NSEventModifierFlags::Option | NSEventModifierFlags::Command,
+        );
+        copy_path.setTarget(Some(delegate));
+        file.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str(s.open_with),
+            Some(sel!(openWithApp:)),
+            ns_string!(""),
+        )
+        .setTarget(Some(delegate));
         // 대문자 키는 Shift를 포함합니다(⇧⌘K).
         let ssh = file.addItemWithTitle_action_keyEquivalent(
             &NSString::from_str(s.ssh_menu),

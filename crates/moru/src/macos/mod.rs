@@ -49,7 +49,7 @@ use objc2_app_kit::{
 use objc2_app_kit::{
     NSBeep, NSControlStateValueOff, NSControlStateValueOn, NSDocumentController, NSDraggingInfo,
     NSMenuItem, NSMenuItemValidation, NSPasteboard, NSPasteboardNameFind, NSPasteboardTypeString,
-    NSWindowDelegate, NSWorkspace,
+    NSWindowDelegate, NSWorkspace, NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSInteger, NSNotification, NSObject, NSObjectProtocol, NSString,
@@ -112,6 +112,12 @@ define_class!(
                 let pane = self.pane();
                 let current = pane.file.borrow();
                 return Bool::new(current.as_ref().is_some_and(|f| f.encoding.is_some()));
+            }
+            if [sel!(revealInFinder:), sel!(copyPath:), sel!(openWithApp:)]
+                .iter()
+                .any(|s| action == Some(*s))
+            {
+                return Bool::new(self.open_url().is_some());
             }
             if action == Some(sel!(splitPane:)) {
                 return Bool::new(!self.ui().is_split());
@@ -472,6 +478,49 @@ define_class!(
             }
         }
 
+        #[unsafe(method(revealInFinder:))]
+        fn reveal_in_finder(&self, _: Option<&AnyObject>) {
+            if let Some(url) = self.open_url() {
+                NSWorkspace::sharedWorkspace()
+                    .activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
+            }
+        }
+
+        #[unsafe(method(copyPath:))]
+        fn copy_path(&self, _: Option<&AnyObject>) {
+            if let Some(path) = self.open_url().and_then(|url| url.path()) {
+                let board = NSPasteboard::generalPasteboard();
+                board.clearContents();
+                board.setString_forType(&path, unsafe { NSPasteboardTypeString });
+            }
+        }
+
+        #[unsafe(method(openWithApp:))]
+        fn open_with_app(&self, _: Option<&AnyObject>) {
+            let Some(url) = self.open_url() else { return };
+            let panel = NSOpenPanel::openPanel(self.mtm());
+            panel.setCanChooseFiles(true);
+            panel.setCanChooseDirectories(false);
+            panel.setAllowsMultipleSelection(false);
+            panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str("/Applications"))));
+            if panel.runModal() != NSModalResponseOK {
+                return;
+            }
+            let app = panel
+                .URL()
+                .filter(|app| app.pathExtension().is_some_and(|e| e.to_string() == "app"));
+            let Some(app) = app else {
+                NSBeep();
+                return;
+            };
+            NSWorkspace::sharedWorkspace().openURLs_withApplicationAtURL_configuration_completionHandler(
+                &NSArray::from_retained_slice(&[url]),
+                &app,
+                &NSWorkspaceOpenConfiguration::configuration(),
+                None,
+            );
+        }
+
         #[unsafe(method(chooseEncoding:))]
         fn choose_encoding(&self, sender: &NSMenuItem) {
             let pane = self.pane();
@@ -653,6 +702,15 @@ impl Delegate {
             Some(pane)
         });
         found.unwrap_or_else(|| self.pane())
+    }
+
+    /// The URL of the file open in the focused pane.
+    fn open_url(&self) -> Option<Retained<NSURL>> {
+        self.pane()
+            .file
+            .borrow()
+            .as_ref()
+            .map(|file| file.url.clone())
     }
 
     fn pane_showing(&self, web: &WKWebView) -> Option<Rc<Pane>> {
