@@ -48,7 +48,7 @@ bad "Revert header is not a PR title" "$check" title 'Revert "feat: add ZIP list
 
 # --- commit message (local hook) -------------------------------------------
 msg=$(mktemp)
-trap 'rm -f "$msg"; rm -rf "${repo:-}"' EXIT
+trap 'rm -f "$msg"; rm -rf "${repo:-}" "${remote:-}"' EXIT
 printf 'feat: add ZIP listing\n\nBody text.\n' >"$msg"
 ok  "hook: valid message with body"   "$check" commit-msg "$msg"
 printf '# Please enter the commit message\nfix: hash in background\n' >"$msg"
@@ -107,6 +107,30 @@ ok  "range: merge commits are skipped"   sh -c 'cd "$0" && "$1" commits "$2" "$3
 bad "range: fixup! must be squashed before merge" \
                                          sh -c 'cd "$0" && "$1" commits "$2" "$3"' "$repo" "$check" "$merged_head" "$fixup_head"
 bad "range: one bad commit fails"        sh -c 'cd "$0" && "$1" commits "$2" "$3"' "$repo" "$check" "$base" "$bad_head"
+
+# --- pre-push (local hook) ---------------------------------------------------
+# stdin lines: <local ref> <local sha> <remote ref> <remote sha>
+zero=0000000000000000000000000000000000000000
+remote=$(mktemp -d)
+git init -q --bare "$remote"
+git -C "$repo" remote add origin "$remote"
+git -C "$repo" push -q origin "$base:refs/heads/main"
+git -C "$repo" fetch -q origin
+
+push() { # push <stdin line> ; runs the hook in $repo
+  printf '%s\n' "$1" | (cd "$repo" && "$check" pre-push origin)
+}
+
+ok  "pre-push: new branch with conventional commits" push "refs/heads/feat/x $good_head refs/heads/feat/x $zero"
+bad "pre-push: new branch with a bad commit"         push "refs/heads/feat/x $bad_head refs/heads/feat/x $zero"
+bad "pre-push: fixup! must be squashed before push"  push "refs/heads/feat/x $fixup_head refs/heads/feat/x $zero"
+bad "pre-push: badly named branch"                   push "refs/heads/wip $good_head refs/heads/wip $zero"
+ok  "pre-push: only commits the remote lacks"        push "refs/heads/feat/x $good_head refs/heads/feat/x $base"
+ok  "pre-push: merge commits are skipped"            push "refs/heads/feat/x $merged_head refs/heads/feat/x $good_head"
+ok  "pre-push: deleting a branch"                    push "(delete) $zero refs/heads/feat/x $good_head"
+ok  "pre-push: syncing main is not checked"          push "refs/heads/main $bad_head refs/heads/main $base"
+ok  "pre-push: tags are not checked"                 push "refs/tags/v1.0.0 $bad_head refs/tags/v1.0.0 $zero"
+ok  "pre-push: nothing to push"                      push ""
 
 # --- usage -------------------------------------------------------------------
 bad "unknown subcommand"                 "$check" nope
