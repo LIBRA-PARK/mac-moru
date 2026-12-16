@@ -10,7 +10,7 @@ app:
 	install -m 644 packaging/Info.plist "$(CONTENTS)/Info.plist"
 	codesign --force --sign - "$(APP)"
 
-# Check commit messages locally, the same way CI does (see CONTRIBUTING.md).
+# Check commits locally (commit-msg, pre-push), the same way CI does (see CONTRIBUTING.md).
 .PHONY: hooks
 hooks:
 	git config core.hooksPath .githooks

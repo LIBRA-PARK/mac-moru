@@ -5,6 +5,7 @@
 #   conventions.sh commit-msg <file>            commit message file (git commit-msg hook)
 #   conventions.sh commits <base> <head>        every non-merge commit in base..head (CI)
 #   conventions.sh branch <head> <base>         branch name and merge target
+#   conventions.sh pre-push <remote> [url]      commits about to be pushed (git pre-push hook)
 #
 # Works with macOS's bash 3.2 and with Linux; needs only git.
 set -u
@@ -58,7 +59,7 @@ check_message() { # check_message <allow_wip> ; message on stdin
     'Revert "'*'"') return 0 ;;            # git revert's own header
     'fixup! '* | 'squash! '* | 'amend! '*)
       if [ "$allow_wip" = 1 ]; then return 0; fi
-      err "squash '$header' into its commit before merging (git rebase -i --autosquash)"
+      err "squash '$header' into its commit before pushing (git rebase -i --autosquash)"
       return 1 ;;
   esac
 
@@ -69,14 +70,53 @@ check_message() { # check_message <allow_wip> ; message on stdin
   fi
 }
 
-check_commits() { # check_commits <base> <head>
-  local base=$1 head=$2 sha bad=0
-  for sha in $(git rev-list --no-merges --reverse "$base..$head"); do
+check_commits() { # check_commits <git rev-list arguments...>
+  local sha bad=0
+  for sha in $(git rev-list --no-merges --reverse "$@"); do
     if ! git log -1 --format=%B "$sha" | check_message 0; then
       err "  in commit $(git log -1 --format='%h %s' "$sha")"
       bad=1
     fi
   done
+  return $bad
+}
+
+check_branch_name() { # check_branch_name <branch>
+  local name=$1
+  case $name in dependabot/*) return 0 ;; esac
+  if ! [[ $name =~ ^($BRANCH_PREFIXES)/$SLUG_RE$ ]]; then
+    err "Branch '$name' must be named <type>/<short-name> in lowercase."
+    err "  types: ${BRANCH_PREFIXES//|/, }"
+    err "  example: feat/zip-list, fix/pty-spawn, release/1.2.0"
+    return 1
+  fi
+}
+
+# git pre-push hook: stdin has "<local ref> <local sha> <remote ref> <remote sha>" per ref.
+# Checks the commits the remote does not have yet, as CI will, plus the branch name.
+# main, dev and tags are skipped: syncing a fork is fine, and the server's rules guard them.
+check_pre_push() { # check_pre_push <remote name>
+  local remote=$1 lref lsha rref rsha branch bad=0
+  local zero=0000000000000000000000000000000000000000
+  while read -r lref lsha rref rsha; do
+    [ -n "${lref:-}" ] || continue
+    [ "$lsha" = "$zero" ] && continue          # deleting a remote branch
+    case $rref in
+      refs/heads/main | refs/heads/dev | refs/tags/*) continue ;;
+      refs/heads/*) branch=${rref#refs/heads/} ;;
+      *) continue ;;
+    esac
+
+    check_branch_name "$branch" || bad=1
+    if [ "$rsha" != "$zero" ] && git cat-file -e "$rsha^{commit}" 2>/dev/null; then
+      check_commits "$rsha..$lsha" || bad=1
+    else                                      # new branch: what no remote branch has
+      check_commits "$lsha" --not --remotes="$remote" || bad=1
+    fi
+  done
+  if [ $bad -ne 0 ]; then
+    err "Push stopped. Fix the commits above (git commit --amend, git rebase -i), or skip once with --no-verify."
+  fi
   return $bad
 }
 
@@ -87,15 +127,9 @@ check_branch() { # check_branch <head> <base>
     dev)
       [ "$base" = main ] && return 0
       err "'dev' is merged only into 'main'."; return 1 ;;
-    dependabot/*) return 0 ;;
   esac
 
-  if ! [[ $head =~ ^($BRANCH_PREFIXES)/$SLUG_RE$ ]]; then
-    err "Branch '$head' must be named <type>/<short-name> in lowercase."
-    err "  types: ${BRANCH_PREFIXES//|/, }"
-    err "  example: feat/zip-list, fix/pty-spawn, release/1.2.0"
-    return 1
-  fi
+  check_branch_name "$head" || return 1
 
   if [ "$base" = main ]; then
     case $head in
@@ -113,8 +147,10 @@ case $cmd in
   commit-msg) [ $# -eq 2 ] || { err "usage: $0 commit-msg <file>"; exit 2; }
               check_message 1 <"$2" ;;
   commits)    [ $# -eq 3 ] || { err "usage: $0 commits <base> <head>"; exit 2; }
-              check_commits "$2" "$3" ;;
+              check_commits "$2..$3" ;;
   branch)     [ $# -eq 3 ] || { err "usage: $0 branch <head> <base>"; exit 2; }
               check_branch "$2" "$3" ;;
-  *)          err "usage: $0 {title|commit-msg|commits|branch} ..."; exit 2 ;;
+  pre-push)   [ $# -ge 2 ] || { err "usage: $0 pre-push <remote> [url] < refs"; exit 2; }
+              check_pre_push "$2" ;;
+  *)          err "usage: $0 {title|commit-msg|commits|branch|pre-push} ..."; exit 2 ;;
 esac
