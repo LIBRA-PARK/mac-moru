@@ -70,32 +70,32 @@ ok  "feature alias into dev"     "$check" branch feature/hwp dev
 ok  "fix branch into dev"        "$check" branch fix/pty-spawn dev
 ok  "ci branch into dev"         "$check" branch ci/git-conventions dev
 ok  "dependabot into dev"        "$check" branch dependabot/cargo/objc2-0.6 dev
-ok  "dev into main (release)"    "$check" branch dev main
-ok  "hotfix into main"           "$check" branch hotfix/crash-on-open main
-ok  "release into main"          "$check" branch release/1.2.0 main
+ok  "dev into master (release)"    "$check" branch dev master
+ok  "hotfix into master"           "$check" branch hotfix/crash-on-open master
+ok  "release into master"          "$check" branch release/1.2.0 master
 ok  "hotfix back into dev"       "$check" branch hotfix/crash-on-open dev
-bad "feature straight into main" "$check" branch feat/zip-list main
+bad "feature straight into master" "$check" branch feat/zip-list master
 bad "unknown prefix"             "$check" branch limitKim/icon-refinement-4 dev
 bad "no prefix"                  "$check" branch ci dev
 bad "uppercase slug"             "$check" branch feat/ZipList dev
 bad "nested slug"                "$check" branch feat/a/b dev
 bad "empty slug"                 "$check" branch feat/ dev
-bad "main into dev"              "$check" branch main dev
+bad "master into dev"              "$check" branch master dev
 bad "dev into dev"               "$check" branch dev dev
 
 # --- commits in a PR range (CI) --------------------------------------------
 repo=$(mktemp -d)
-git -C "$repo" init -q -b main
+git -C "$repo" init -q -b master
 git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "chore: start"
 base=$(git -C "$repo" rev-parse HEAD)
 git -C "$repo" checkout -q -b feat/x
 git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "test: add failing case"
 git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "feat: make it pass"
 good_head=$(git -C "$repo" rev-parse HEAD)
-git -C "$repo" checkout -q main
+git -C "$repo" checkout -q master
 git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "docs: unrelated"
 git -C "$repo" checkout -q feat/x
-git -C "$repo" -c user.name=t -c user.email=t@t merge -q --no-ff --no-edit main
+git -C "$repo" -c user.name=t -c user.email=t@t merge -q --no-ff --no-edit master
 merged_head=$(git -C "$repo" rev-parse HEAD)
 git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fixup! feat: make it pass"
 fixup_head=$(git -C "$repo" rev-parse HEAD)
@@ -114,7 +114,7 @@ zero=0000000000000000000000000000000000000000
 remote=$(mktemp -d)
 git init -q --bare "$remote"
 git -C "$repo" remote add origin "$remote"
-git -C "$repo" push -q origin "$base:refs/heads/main"
+git -C "$repo" push -q origin "$base:refs/heads/master"
 git -C "$repo" fetch -q origin
 
 push() { # push <stdin line> ; runs the hook in $repo
@@ -128,7 +128,7 @@ bad "pre-push: badly named branch"                   push "refs/heads/wip $good_
 ok  "pre-push: only commits the remote lacks"        push "refs/heads/feat/x $good_head refs/heads/feat/x $base"
 ok  "pre-push: merge commits are skipped"            push "refs/heads/feat/x $merged_head refs/heads/feat/x $good_head"
 ok  "pre-push: deleting a branch"                    push "(delete) $zero refs/heads/feat/x $good_head"
-ok  "pre-push: syncing main is not checked"          push "refs/heads/main $bad_head refs/heads/main $base"
+ok  "pre-push: syncing master is not checked"          push "refs/heads/master $bad_head refs/heads/master $base"
 ok  "pre-push: tags are not checked"                 push "refs/tags/v1.0.0 $bad_head refs/tags/v1.0.0 $zero"
 ok  "pre-push: nothing to push"                      push ""
 
