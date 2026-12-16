@@ -65,7 +65,7 @@ feat/*, fix/*, … ──PR──▶ dev ──PR(배포)──▶ main ──�
 - **본문:** 헤더 다음에 빈 줄을 하나 두고 씁니다.
 - **커밋 하나에는 논리적 변경 하나만** 넣습니다. TDD로 `test:` 커밋과 `feat:` 커밋을 나누는 것을 권장합니다.
 - **CI에서 거르지 않는 것:** git이 만든 `Merge …` 커밋과 `Revert "…"` 커밋입니다.
-- **머지 전에 정리할 것:** `fixup!`, `squash!` 커밋은 로컬에서는 허용됩니다. 머지 전에 `git rebase -i --autosquash`로 합쳐야 CI를 통과합니다.
+- **푸시 전에 정리할 것:** `fixup!`, `squash!` 커밋은 로컬에서는 허용됩니다. 푸시한 브랜치는 rebase하지 않으므로, **푸시 전에** `git rebase -i --autosquash`로 합칩니다. 합치지 않으면 pre-push 훅과 CI에서 막힙니다.
 
 ```
 feat(search): Spotlight 기반 파일 찾기(⌘K) 추가
@@ -75,11 +75,21 @@ refactor(core)!: 미리보기 API를 비동기로 변경
 BREAKING CHANGE: Preview::load가 이제 콜백을 받습니다.
 ```
 
-로컬에서 커밋할 때 CI와 같은 검사를 하려면 한 번만 실행하세요.
+### 로컬 훅
+
+CI에서 실패하기 전에 내 컴퓨터에서 먼저 잡으려면 클론한 뒤 한 번 실행하세요.
 
 ```sh
-make hooks
+make hooks   # git config core.hooksPath .githooks
 ```
+
+| 훅 | 언제 | 무엇을 |
+| --- | --- | --- |
+| `commit-msg` | 커밋할 때마다 | 메시지 형식을 검사합니다. `fixup!`은 허용합니다 |
+| `pre-push` | 푸시할 때 | 원격에 아직 없는 커밋을 CI와 같은 기준으로 검사하고, 브랜치 이름도 봅니다. `fixup!`은 막습니다. `main`, `dev`, 태그는 건너뜁니다. fork의 main을 원본과 맞출 때 막히지 않게 하려는 것이고, 직접 푸시는 서버의 브랜치 보호가 막습니다 |
+
+- **훅을 한 번 건너뛰려면:** `--no-verify`를 붙이세요. CI는 같은 검사를 다시 합니다.
+- **훅을 켜기 전에 만든 커밋:** pre-push가 잡아냅니다. 다른 도구로 만든 커밋도 마찬가지입니다.
 
 ## PR
 
