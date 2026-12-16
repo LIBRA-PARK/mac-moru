@@ -5,33 +5,33 @@
 | 영역 | 기준으로 삼은 표준 |
 | --- | --- |
 | 커밋 메시지, PR 제목 | [Conventional Commits 1.0.0](https://www.conventionalcommits.org/ko/v1.0.0/). 타입 목록은 [Angular 규칙](https://github.com/angular/angular/blob/main/CONTRIBUTING.md#type)과 [commitlint config-conventional](https://github.com/conventional-changelog/commitlint/tree/master/%40commitlint/config-conventional)을 따릅니다 |
-| 브랜치 | [Git Flow](https://nvie.com/posts/a-successful-git-branching-model/)를 줄인 `dev` + `main` 구조입니다. 이름은 [Conventional Branch](https://conventional-branch.github.io/)를 따릅니다 |
+| 브랜치 | [Git Flow](https://nvie.com/posts/a-successful-git-branching-model/)를 줄인 `dev` + `master` 구조입니다. 이름은 [Conventional Branch](https://conventional-branch.github.io/)를 따릅니다 |
 | 버전 | [Semantic Versioning 2.0.0](https://semver.org/lang/ko/). 커밋 타입으로 다음 버전을 정합니다 |
 
 ## 브랜치
 
 ```
-feat/*, fix/*, … ──PR──▶ dev ──PR(배포)──▶ main ──태그 vX.Y.Z
+feat/*, fix/*, … ──PR──▶ dev ──PR(배포)──▶ master ──태그 vX.Y.Z
                           ▲                  │
                           └──── hotfix/* ◀───┘
 ```
 
 | 브랜치 | 역할 | 어디서 만드나 | 어디로 PR하나 |
 | --- | --- | --- | --- |
-| `main` | 배포한 코드. 커밋마다 배포할 수 있는 상태 | — | — |
-| `dev` | 다음 배포에 들어갈 기능을 모으는 곳. **기본 브랜치** | `main` | `main` |
+| `master` | 배포한 코드. 커밋마다 배포할 수 있는 상태 | — | — |
+| `dev` | 다음 배포에 들어갈 기능을 모으는 곳. **기본 브랜치** | `master` | `master` |
 | `<type>/<이름>` | 작업 하나 | 최신 `origin/dev` | `dev` |
-| `release/<버전>` | 배포 전 마지막 정리가 필요할 때만 | `dev` | `main`, 이후 `dev`에도 |
-| `hotfix/<이름>` | 배포한 버전의 급한 수정 | `main` | `main`, 이후 `dev`에도 |
+| `release/<버전>` | 배포 전 마지막 정리가 필요할 때만 | `dev` | `master`, 이후 `dev`에도 |
+| `hotfix/<이름>` | 배포한 버전의 급한 수정 | `master` | `master`, 이후 `dev`에도 |
 
 - **이름 형식:** `<type>/<짧은-이름>`. 소문자, 숫자, `-`, `.`만 씁니다. 슬래시는 하나만 씁니다.
   - type: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`. 커밋 타입과 같습니다.
   - Git Flow 이름인 `feature`, `bugfix`, `hotfix`, `release`도 씁니다.
   - 예: `feat/zip-list`, `fix/pty-spawn`, `docs/contributing`, `release/1.2.0`
   - 예외: `dependabot/…`은 검사하지 않습니다.
-- **`main` 쪽으로는** `dev`, `hotfix/*`, `release/*`만 PR합니다. 작업 브랜치는 `dev`로 PR합니다.
+- **`master` 쪽으로는** `dev`, `hotfix/*`, `release/*`만 PR합니다. 작업 브랜치는 `dev`로 PR합니다.
 - **한 브랜치에는 작업 하나만** 넣습니다. PR 위에 PR을 쌓지 않습니다.
-- **직접 푸시 금지:** `dev`와 `main`에는 직접 커밋하거나 푸시하지 않습니다.
+- **직접 푸시 금지:** `dev`와 `master`에는 직접 커밋하거나 푸시하지 않습니다.
 
 ## 커밋 메시지
 
@@ -86,7 +86,7 @@ make hooks   # git config core.hooksPath .githooks
 | 훅 | 언제 | 무엇을 |
 | --- | --- | --- |
 | `commit-msg` | 커밋할 때마다 | 메시지 형식을 검사합니다. `fixup!`은 허용합니다 |
-| `pre-push` | 푸시할 때 | 원격에 아직 없는 커밋을 CI와 같은 기준으로 검사하고, 브랜치 이름도 봅니다. `fixup!`은 막습니다. `main`, `dev`, 태그는 건너뜁니다. fork의 main을 원본과 맞출 때 막히지 않게 하려는 것이고, 직접 푸시는 서버의 브랜치 보호가 막습니다 |
+| `pre-push` | 푸시할 때 | 원격에 아직 없는 커밋을 CI와 같은 기준으로 검사하고, 브랜치 이름도 봅니다. `fixup!`은 막습니다. `master`, `dev`, 태그는 건너뜁니다. fork의 master를 원본과 맞출 때 막히지 않게 하려는 것이고, 직접 푸시는 서버의 브랜치 보호가 막습니다 |
 
 - **훅을 한 번 건너뛰려면:** `--no-verify`를 붙이세요. CI는 같은 검사를 다시 합니다.
 - **훅을 켜기 전에 만든 커밋:** pre-push가 잡아냅니다. 다른 도구로 만든 커밋도 마찬가지입니다.
@@ -104,12 +104,12 @@ make hooks   # git config core.hooksPath .githooks
 
 ## 배포와 버전
 
-1. `dev` → `main` PR을 엽니다. 제목 예: `chore(release): v1.2.0`
-2. 머지한 뒤 `main`에 `vX.Y.Z` 태그를 붙입니다. 버전은 지난 태그 이후의 커밋으로 정합니다.
+1. `dev` → `master` PR을 엽니다. 제목 예: `chore(release): v1.2.0`
+2. 머지한 뒤 `master`에 `vX.Y.Z` 태그를 붙입니다. 버전은 지난 태그 이후의 커밋으로 정합니다.
    - `BREAKING CHANGE`나 `!`가 있으면 MAJOR를 올립니다.
    - `feat`가 있으면 MINOR를 올립니다.
    - 그 밖에는 PATCH를 올립니다.
-3. `hotfix/*`를 `main`에 머지했으면 `main`을 `dev`에도 머지합니다.
+3. `hotfix/*`를 `master`에 머지했으면 `master`를 `dev`에도 머지합니다.
 
 ## 저장소 설정 (관리자)
 
@@ -119,8 +119,8 @@ make hooks   # git config core.hooksPath .githooks
    - 그래야 새 PR이 자동으로 `dev`를 향합니다.
    - `Closes #N`도 `dev`에 머지될 때 이슈를 닫습니다.
 2. **머지 방식:** Settings → General → Pull Requests에서 **Allow merge commits**만 켭니다.
-3. **브랜치 보호:** Settings → Rules → Rulesets에서 `main`과 `dev`에 다음을 켭니다.
+3. **브랜치 보호:** Settings → Rules → Rulesets에서 `master`와 `dev`에 다음을 켭니다.
    - Require a pull request before merging
    - Require status checks to pass: `PR title`, `Branch name`, `Commit messages`, `Convention checker tests`
    - Block force pushes
-4. **기존 PR:** 지금 `main`을 향하는 PR은 대상 브랜치를 `dev`로 바꿉니다.
+4. **기존 PR:** 지금 `master`를 향하는 PR은 대상 브랜치를 `dev`로 바꿉니다.

@@ -94,7 +94,7 @@ check_branch_name() { # check_branch_name <branch>
 
 # git pre-push hook: stdin has "<local ref> <local sha> <remote ref> <remote sha>" per ref.
 # Checks the commits the remote does not have yet, as CI will, plus the branch name.
-# main, dev and tags are skipped: syncing a fork is fine, and the server's rules guard them.
+# master, dev and tags are skipped: syncing a fork is fine, and the server's rules guard them.
 check_pre_push() { # check_pre_push <remote name>
   local remote=$1 lref lsha rref rsha branch bad=0
   local zero=0000000000000000000000000000000000000000
@@ -102,7 +102,7 @@ check_pre_push() { # check_pre_push <remote name>
     [ -n "${lref:-}" ] || continue
     [ "$lsha" = "$zero" ] && continue          # deleting a remote branch
     case $rref in
-      refs/heads/main | refs/heads/dev | refs/tags/*) continue ;;
+      refs/heads/master | refs/heads/dev | refs/tags/*) continue ;;
       refs/heads/*) branch=${rref#refs/heads/} ;;
       *) continue ;;
     esac
@@ -123,18 +123,18 @@ check_pre_push() { # check_pre_push <remote name>
 check_branch() { # check_branch <head> <base>
   local head=$1 base=$2
   case $head in
-    main) err "Do not open a PR from 'main'."; return 1 ;;
+    master) err "Do not open a PR from 'master'."; return 1 ;;
     dev)
-      [ "$base" = main ] && return 0
-      err "'dev' is merged only into 'main'."; return 1 ;;
+      [ "$base" = master ] && return 0
+      err "'dev' is merged only into 'master'."; return 1 ;;
   esac
 
   check_branch_name "$head" || return 1
 
-  if [ "$base" = main ]; then
+  if [ "$base" = master ]; then
     case $head in
       hotfix/* | release/*) return 0 ;;
-      *) err "Only dev, hotfix/* and release/* merge into 'main'; open '$head' against 'dev'."
+      *) err "Only dev, hotfix/* and release/* merge into 'master'; open '$head' against 'dev'."
          return 1 ;;
     esac
   fi
