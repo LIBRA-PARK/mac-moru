@@ -1,16 +1,20 @@
 //! 칸 위쪽의 탭 막대. 열어 둔 파일마다 아이콘, 이름, 닫기 버튼을 가진 탭을 하나씩 그립니다.
+//! 탭을 끌어 순서를 바꾸거나 다른 칸의 막대나 보기 영역으로 옮길 수 있습니다.
 use super::strings::strings;
+use super::tabs::insertion_index;
 use super::window::{attach, hairline, indigo, paper, tab_ground};
 use super::Delegate;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly, Message};
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{define_class, msg_send, sel, AllocAnyThread, DefinedClass, MainThreadOnly, Message};
 use objc2_app_kit::{
-    NSBox, NSBoxType, NSButton, NSColor, NSEvent, NSFont, NSImage, NSImageView,
-    NSLayoutConstraintOrientation, NSLayoutYAxisAnchor, NSLineBreakMode, NSRectFill, NSResponder,
-    NSStackView, NSTextField, NSTitlePosition, NSView, NSWorkspace,
+    NSBox, NSBoxType, NSButton, NSColor, NSDragOperation, NSDraggingContext, NSDraggingDestination,
+    NSDraggingInfo, NSDraggingItem, NSDraggingSession, NSDraggingSource, NSEvent, NSEventMask,
+    NSEventType, NSFont, NSImage, NSImageView, NSLayoutConstraintOrientation, NSLayoutYAxisAnchor,
+    NSLineBreakMode, NSPasteboardItem, NSRectFill, NSResponder, NSStackView, NSTextField,
+    NSTitlePosition, NSView, NSWorkspace,
 };
-use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use std::cell::{Cell, OnceCell, RefCell};
 
 pub(super) const TAB_BAR_HEIGHT: f64 = 32.0;
@@ -18,6 +22,13 @@ const TAB_MAX_WIDTH: f64 = 220.0;
 const TAB_MIN_WIDTH: f64 = 96.0;
 const ICON_SIZE: f64 = 16.0;
 const CLOSE_SIZE: f64 = 16.0;
+/// 이만큼 움직여야 클릭이 아니라 끌기로 봅니다.
+const DRAG_THRESHOLD: f64 = 4.0;
+
+/// 끌고 있는 탭을 나타내는 끌어 놓기 자료 형식. 앱 안에서만 씁니다.
+pub(super) fn tab_type() -> Retained<NSString> {
+    NSString::from_str("app.moru.tab")
+}
 
 /// 탭 하나에 보일 내용.
 pub(super) struct TabLabel {
@@ -40,6 +51,32 @@ define_class!(
     struct TabItem;
 
     unsafe impl NSObjectProtocol for TabItem {}
+
+    // 탭은 앱 안에서만 옮길 수 있습니다.
+    unsafe impl NSDraggingSource for TabItem {
+        #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
+        fn source_operations(
+            &self,
+            _session: &NSDraggingSession,
+            context: NSDraggingContext,
+        ) -> NSDragOperation {
+            if context == NSDraggingContext::WithinApplication {
+                NSDragOperation::Move
+            } else {
+                NSDragOperation::None
+            }
+        }
+
+        #[unsafe(method(draggingSession:endedAtPoint:operation:))]
+        fn dragging_ended(
+            &self,
+            _session: &NSDraggingSession,
+            _point: NSPoint,
+            _operation: NSDragOperation,
+        ) {
+            self.ivars().delegate.end_tab_drag();
+        }
+    }
 
     impl TabItem {
         // 보이는 탭은 내용과 같은 종이색에 위쪽 쪽빛 선, 나머지는 막대 바탕색입니다.
@@ -83,10 +120,25 @@ define_class!(
             }
         }
 
+        // 놓으면 탭을 보이고, 조금이라도 끌면 탭 끌기를 시작합니다.
         #[unsafe(method(mouseDown:))]
-        fn mouse_down(&self, _event: &NSEvent) {
-            let state = self.ivars();
-            state.delegate.select_tab(self, state.index);
+        fn mouse_down(&self, event: &NSEvent) {
+            let Some(window) = self.window() else { return };
+            let start = event.locationInWindow();
+            while let Some(next) =
+                window.nextEventMatchingMask(NSEventMask::LeftMouseUp | NSEventMask::LeftMouseDragged)
+            {
+                if next.r#type() == NSEventType::LeftMouseUp {
+                    let state = self.ivars();
+                    state.delegate.select_tab(self, state.index);
+                    break;
+                }
+                let at = next.locationInWindow();
+                if (at.x - start.x).abs() + (at.y - start.y).abs() > DRAG_THRESHOLD {
+                    self.begin_drag(&next);
+                    break;
+                }
+            }
         }
 
         // 가운데 버튼 클릭으로도 닫습니다.
@@ -105,6 +157,31 @@ define_class!(
 );
 
 impl TabItem {
+    /// 탭 모양 그대로를 끌기 이미지로 삼아 끌기를 시작합니다.
+    fn begin_drag(&self, event: &NSEvent) {
+        let item = NSPasteboardItem::new();
+        item.setString_forType(&NSString::from_str("tab"), &tab_type());
+        let dragging = NSDraggingItem::initWithPasteboardWriter(
+            NSDraggingItem::alloc(),
+            ProtocolObject::from_ref(&*item),
+        );
+        let bounds = self.bounds();
+        let image = NSImage::initWithSize(NSImage::alloc(), bounds.size);
+        if let Some(bitmap) = self.bitmapImageRepForCachingDisplayInRect(bounds) {
+            self.cacheDisplayInRect_toBitmapImageRep(bounds, &bitmap);
+            image.addRepresentation(&bitmap);
+        }
+        // 끌기 내용으로 NSImage를 넘깁니다.
+        unsafe { dragging.setDraggingFrame_contents(bounds, Some(&image)) };
+        let state = self.ivars();
+        state.delegate.start_tab_drag(self, state.index);
+        self.beginDraggingSessionWithItems_event_source(
+            &NSArray::from_retained_slice(&[dragging]),
+            event,
+            ProtocolObject::from_ref(self),
+        );
+    }
+
     fn new(delegate: &Delegate, index: usize, label: &TabLabel, active: bool) -> Retained<Self> {
         let mtm = delegate.mtm();
         let this = Self::alloc(mtm).set_ivars(TabItemState {
@@ -202,9 +279,104 @@ impl TabItem {
     }
 }
 
+pub(super) struct TabStripState {
+    delegate: Retained<Delegate>,
+    stack: OnceCell<Retained<NSStackView>>,
+    /// 끌어 온 탭이 들어갈 자리를 가리키는 세로 선.
+    marker: OnceCell<Retained<NSBox>>,
+}
+
+define_class!(
+    // 바탕 그리기와 탭 끌어 놓기만 더한 NSView입니다. AppKit이 메인 스레드에서 부릅니다.
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = TabStripState]
+    struct TabStrip;
+
+    unsafe impl NSObjectProtocol for TabStrip {}
+
+    unsafe impl NSDraggingDestination for TabStrip {
+        #[unsafe(method(draggingEntered:))]
+        fn dragging_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            self.track(info)
+        }
+
+        #[unsafe(method(draggingUpdated:))]
+        fn dragging_updated(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            self.track(info)
+        }
+
+        #[unsafe(method(draggingExited:))]
+        fn dragging_exited(&self, _info: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+            self.hide_marker();
+        }
+
+        #[unsafe(method(performDragOperation:))]
+        fn perform_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+            self.hide_marker();
+            let (at, _) = self.insertion(info);
+            self.ivars().delegate.drop_tab_in_bar(self, at)
+        }
+    }
+
+    impl TabStrip {
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: NSRect) {
+            tab_ground().setFill();
+            NSRectFill(self.bounds());
+        }
+    }
+);
+
+impl TabStrip {
+    /// 끌어 온 탭이 들어갈 자리를 표시합니다.
+    fn track(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+        if !self.ivars().delegate.is_dragging_tab() {
+            return NSDragOperation::None;
+        }
+        let (_, x) = self.insertion(info);
+        if let Some(marker) = self.ivars().marker.get() {
+            let height = self.bounds().size.height;
+            marker.setFrame(NSRect::new(
+                NSPoint::new((x - 1.0).max(0.0), 0.0),
+                NSSize::new(2.0, height),
+            ));
+            marker.setHidden(false);
+        }
+        NSDragOperation::Move
+    }
+
+    fn hide_marker(&self) {
+        if let Some(marker) = self.ivars().marker.get() {
+            marker.setHidden(true);
+        }
+    }
+
+    /// 끌기 위치에 맞는 삽입 자리와 그 자리의 x 좌표.
+    fn insertion(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> (usize, f64) {
+        let x = self.convertPoint_fromView(info.draggingLocation(), None).x;
+        let frames: Vec<NSRect> = self
+            .ivars()
+            .stack
+            .get()
+            .map(|stack| stack.arrangedSubviews().iter().map(|v| v.frame()).collect())
+            .unwrap_or_default();
+        let centers: Vec<f64> = frames
+            .iter()
+            .map(|f| f.origin.x + f.size.width / 2.0)
+            .collect();
+        let at = insertion_index(&centers, x);
+        let edge = match frames.get(at) {
+            Some(frame) => frame.origin.x,
+            None => frames.last().map_or(0.0, |f| f.origin.x + f.size.width),
+        };
+        (at, edge)
+    }
+}
+
 /// 칸 하나의 탭 막대.
 pub(super) struct TabBar {
-    pub view: Retained<NSBox>,
+    pub view: Retained<NSView>,
     stack: Retained<NSStackView>,
     delegate: Retained<Delegate>,
     /// 방금 뺀 탭. 자기 클릭을 처리하는 도중에 사라지지 않도록 다음에 다시 그릴 때까지 붙잡아 둡니다.
@@ -215,51 +387,66 @@ impl TabBar {
     /// `parent` 안에서 `top` 바로 아래에 막대를 놓습니다.
     pub fn new(delegate: &Delegate, parent: &NSView, top: &NSLayoutYAxisAnchor) -> Self {
         let mtm = delegate.mtm();
-        let view = NSBox::new(mtm);
-        view.setBoxType(NSBoxType::Custom);
-        view.setBorderWidth(0.0);
-        view.setTitlePosition(NSTitlePosition::NoTitle);
-        view.setContentViewMargins(NSSize::ZERO);
-        view.setFillColor(&tab_ground());
-        attach(parent, &view);
+        let strip = TabStrip::alloc(mtm).set_ivars(TabStripState {
+            delegate: delegate.retain(),
+            stack: OnceCell::new(),
+            marker: OnceCell::new(),
+        });
+        let strip: Retained<TabStrip> = unsafe { msg_send![super(strip), init] };
+        strip.registerForDraggedTypes(&NSArray::from_retained_slice(&[tab_type()]));
+        attach(parent, &strip);
         let constraints = [
-            view.topAnchor().constraintEqualToAnchor(top),
-            view.leadingAnchor()
+            strip.topAnchor().constraintEqualToAnchor(top),
+            strip
+                .leadingAnchor()
                 .constraintEqualToAnchor(&parent.leadingAnchor()),
-            view.trailingAnchor()
+            strip
+                .trailingAnchor()
                 .constraintEqualToAnchor(&parent.trailingAnchor()),
-            view.heightAnchor()
+            strip
+                .heightAnchor()
                 .constraintEqualToConstant(TAB_BAR_HEIGHT),
         ];
         for constraint in constraints {
             constraint.setActive(true);
         }
-        hairline(mtm, &view)
+        hairline(mtm, &strip)
             .bottomAnchor()
-            .constraintEqualToAnchor(&view.bottomAnchor())
+            .constraintEqualToAnchor(&strip.bottomAnchor())
             .setActive(true);
 
         let stack = NSStackView::new(mtm);
         stack.setSpacing(0.0);
-        attach(&view, &stack);
+        attach(&strip, &stack);
         let constraints = [
             stack
                 .leadingAnchor()
-                .constraintEqualToAnchor(&view.leadingAnchor()),
-            stack.topAnchor().constraintEqualToAnchor(&view.topAnchor()),
+                .constraintEqualToAnchor(&strip.leadingAnchor()),
+            stack
+                .topAnchor()
+                .constraintEqualToAnchor(&strip.topAnchor()),
             // 탭 아래의 구분선은 보이는 탭이 덮어, 내용과 이어져 보입니다.
             stack
                 .bottomAnchor()
-                .constraintEqualToAnchor(&view.bottomAnchor()),
+                .constraintEqualToAnchor(&strip.bottomAnchor()),
             stack
                 .trailingAnchor()
-                .constraintLessThanOrEqualToAnchor(&view.trailingAnchor()),
+                .constraintLessThanOrEqualToAnchor(&strip.trailingAnchor()),
         ];
         for constraint in constraints {
             constraint.setActive(true);
         }
+        let marker = NSBox::new(mtm);
+        marker.setBoxType(NSBoxType::Custom);
+        marker.setBorderWidth(0.0);
+        marker.setTitlePosition(NSTitlePosition::NoTitle);
+        marker.setFillColor(&indigo());
+        marker.setHidden(true);
+        strip.addSubview(&marker);
+        let _ = strip.ivars().stack.set(stack.clone());
+        let _ = strip.ivars().marker.set(marker);
         Self {
-            view,
+            view: Retained::into_super(strip),
             stack,
             delegate: delegate.retain(),
             retired: RefCell::default(),

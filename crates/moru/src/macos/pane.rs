@@ -4,8 +4,8 @@ use super::file::{Mode, Native, OpenFile, Rendered};
 use super::line_ruler::{line_range, LineRuler};
 use super::settings::Settings;
 use super::strings::strings;
-use super::tab_bar::{TabBar, TabLabel};
-use super::tabs::{tab_names, TabList};
+use super::tab_bar::{TabBar, TabLabel, TAB_BAR_HEIGHT};
+use super::tabs::{tab_names, ContentDrop, TabList};
 use super::window::{
     bar, button, fade_in, fill, fill_below, indigo, markdown_view, paper, segment_indigo,
     welcome_view, FOOTER_HEIGHT,
@@ -17,12 +17,12 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{sel, AllocAnyThread, MainThreadOnly, Message};
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSAnimationContext, NSButton, NSColor, NSControlSize, NSFont,
-    NSImage, NSImageScaling, NSImageSymbolConfiguration, NSImageView, NSLayoutYAxisAnchor,
-    NSMenuItem, NSScrollView, NSSegmentedControl, NSSplitView, NSStackView, NSTextField,
-    NSTextView, NSView, NSWindow, NSWorkspace,
+    NSAnimatablePropertyContainer, NSAnimationContext, NSBox, NSBoxType, NSButton, NSColor,
+    NSControlSize, NSFont, NSImage, NSImageScaling, NSImageSymbolConfiguration, NSImageView,
+    NSLayoutYAxisAnchor, NSMenuItem, NSScrollView, NSSegmentedControl, NSSplitView, NSStackView,
+    NSTextField, NSTextView, NSTitlePosition, NSView, NSWindow, NSWorkspace,
 };
-use objc2_foundation::{ns_string, NSArray, NSPoint, NSRange, NSSize, NSString, NSURL};
+use objc2_foundation::{ns_string, NSArray, NSPoint, NSRange, NSRect, NSSize, NSString, NSURL};
 use objc2_pdf_kit::{PDFDocument, PDFView};
 use objc2_quick_look_ui::{QLPreviewView, QLPreviewViewStyle};
 use objc2_web_kit::WKWebView;
@@ -36,7 +36,7 @@ const REVEAL: f64 = 0.16;
 const SWITCH: f64 = 0.12;
 
 /// 열어 둔 파일 하나. 보이지 않는 동안에는 파일과 보던 자리를 여기에 맡겨 둡니다.
-struct Tab {
+pub(super) struct Tab {
     url: Retained<NSURL>,
     /// 보이는 탭의 파일은 `Pane::file`에 있으므로 비어 있습니다.
     parked: Option<OpenFile>,
@@ -51,6 +51,8 @@ pub(super) struct Pane {
     modes: Retained<NSSegmentedControl>,
     tab_bar: TabBar,
     tabs: RefCell<TabList<Tab>>,
+    /// 탭을 보기 영역 위로 끌 때, 놓으면 탭이 갈 곳을 덮는 반투명한 판.
+    drop_hint: Retained<NSBox>,
     focused: Cell<bool>,
     mode: Cell<Mode>,
     /// Whether the preview and text segments can be chosen for the open file.
@@ -239,12 +241,24 @@ impl Pane {
             .constraintEqualToAnchor(&reader.bottomAnchor())
             .setActive(true);
 
+        // 다른 뷰 위에 그리도록 맨 나중에 넣습니다. 자리는 보일 때 정합니다.
+        let drop_hint = NSBox::new(mtm);
+        drop_hint.setBoxType(NSBoxType::Custom);
+        drop_hint.setTitlePosition(NSTitlePosition::NoTitle);
+        drop_hint.setBorderWidth(2.0);
+        drop_hint.setCornerRadius(6.0);
+        drop_hint.setBorderColor(&indigo().colorWithAlphaComponent(0.6));
+        drop_hint.setFillColor(&indigo().colorWithAlphaComponent(0.12));
+        drop_hint.setHidden(true);
+        root.addSubview(&drop_hint);
+
         Rc::new(Self {
             root,
             window: window.retain(),
             modes,
             tab_bar,
             tabs: RefCell::default(),
+            drop_hint,
             focused: Cell::new(false),
             mode: Cell::new(Mode::Text),
             can: Cell::new((false, false)),
@@ -416,6 +430,82 @@ impl Pane {
             }
         }
         self.refresh_tabs();
+    }
+
+    /// 같은 칸 안에서 `from` 탭을 `to` 자리(옮기기 전 기준) 앞으로 옮깁니다.
+    pub fn move_tab(&self, from: usize, to: usize) {
+        if self.tabs.borrow_mut().move_item(from, to).is_some() {
+            self.refresh_tabs();
+        }
+    }
+
+    /// 다른 칸으로 옮기려고 탭을 꺼냅니다. 보이던 탭이면 이웃 탭이나 빈 화면이 보입니다.
+    pub fn take_tab(&self, index: usize) -> Option<Tab> {
+        let was_active = self.active_tab() == Some(index);
+        if was_active {
+            self.park();
+        }
+        let tab = self.tabs.borrow_mut().remove(index)?;
+        if was_active {
+            if self.active_tab().is_some() {
+                self.bring_active();
+            } else {
+                self.show_empty();
+            }
+        }
+        self.refresh_tabs();
+        Some(tab)
+    }
+
+    /// 다른 칸에서 꺼낸 탭을 `at` 자리(없으면 지금 탭 오른쪽)에 넣고 보입니다.
+    pub fn put_tab(&self, tab: Tab, at: Option<usize>) {
+        self.park();
+        {
+            let mut tabs = self.tabs.borrow_mut();
+            match at {
+                Some(at) => tabs.insert(at, tab),
+                None => tabs.open(tab),
+            };
+        }
+        self.bring_active();
+        self.refresh_tabs();
+    }
+
+    /// 탭을 끌어 보기 영역 위에 있을 때 놓일 곳을 덮어 보여 줍니다. `None`이면 숨깁니다.
+    pub fn show_drop_hint(&self, drop: Option<ContentDrop>) {
+        let Some(drop) = drop else {
+            self.drop_hint.setHidden(true);
+            return;
+        };
+        // 탭 막대와 상태바 사이, 나눌 때는 그 오른쪽 절반. 빈 칸은 제목 막대 아래 전체.
+        let bounds = self.root.bounds();
+        let top = if self.reader.isHidden() {
+            bounds.size.height - TAB_BAR_HEIGHT
+        } else {
+            let tabs = self.tab_bar.view.frame();
+            self.root
+                .convertRect_fromView(tabs, Some(&self.reader))
+                .origin
+                .y
+        };
+        let bottom = if self.reader.isHidden() {
+            0.0
+        } else {
+            FOOTER_HEIGHT
+        };
+        let (x, width) = match drop {
+            ContentDrop::Split => (bounds.size.width / 2.0, bounds.size.width / 2.0),
+            ContentDrop::Move => (0.0, bounds.size.width),
+        };
+        let inset = 6.0;
+        self.drop_hint.setFrame(NSRect::new(
+            NSPoint::new(x + inset, bottom + inset),
+            NSSize::new(
+                (width - inset * 2.0).max(0.0),
+                (top - bottom - inset * 2.0).max(0.0),
+            ),
+        ));
+        self.drop_hint.setHidden(false);
     }
 
     /// 보이는 파일을 그 탭에 맡깁니다.

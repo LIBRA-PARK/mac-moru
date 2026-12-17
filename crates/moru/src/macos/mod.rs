@@ -41,7 +41,7 @@ use dispatch2::{run_on_main, MainThreadBound};
 use moru_reader::Encoding;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, Bool, ProtocolObject};
-use objc2::{define_class, msg_send, sel, ClassType, DefinedClass, MainThreadOnly};
+use objc2::{define_class, msg_send, sel, ClassType, DefinedClass, MainThreadOnly, Message};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSApplication,
     NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply,
@@ -49,9 +49,9 @@ use objc2_app_kit::{
     NSSplitViewDelegate, NSTextFieldDelegate, NSView, NSWindow,
 };
 use objc2_app_kit::{
-    NSBeep, NSControlStateValueOff, NSControlStateValueOn, NSDocumentController, NSDraggingInfo,
-    NSMenuItem, NSMenuItemValidation, NSPasteboard, NSPasteboardNameFind, NSPasteboardTypeString,
-    NSWindowDelegate, NSWorkspace, NSWorkspaceOpenConfiguration,
+    NSBeep, NSControlStateValueOff, NSControlStateValueOn, NSDocumentController, NSDragOperation,
+    NSDraggingInfo, NSMenuItem, NSMenuItemValidation, NSPasteboard, NSPasteboardNameFind,
+    NSPasteboardTypeString, NSWindowDelegate, NSWorkspace, NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSInteger, NSNotification, NSObject, NSObjectProtocol, NSString,
@@ -79,6 +79,16 @@ struct State {
     search_panel: OnceCell<Retained<SearchPanel>>,
     ssh_window: OnceCell<Retained<SshWindow>>,
     terminal: OnceCell<Retained<TerminalPane>>,
+    /// 끌고 있는 탭: 꺼낸 칸과 그 칸에서의 위치.
+    tab_drag: RefCell<Option<TabDrag>>,
+    /// 끌기를 시작한 탭 뷰. 끌기가 끝난 뒤 그 뷰의 메서드 안에서 풀리지 않도록 다음 끌기까지 둡니다.
+    dragged_item: RefCell<Option<Retained<NSView>>>,
+}
+
+#[derive(Clone)]
+struct TabDrag {
+    source: Rc<Pane>,
+    index: usize,
 }
 
 define_class!(
@@ -741,6 +751,142 @@ impl Delegate {
         let pane = ui.pane_holding(target).unwrap_or_else(|| ui.focused());
         ui.focus(&pane);
         self.open_in(&pane, url)
+    }
+
+    /// 탭 끌기를 시작합니다.
+    pub(super) fn start_tab_drag(&self, item: &NSView, index: usize) {
+        let Some(source) = self.pane_holding_view(item) else {
+            return;
+        };
+        *self.ivars().dragged_item.borrow_mut() = Some(item.retain());
+        *self.ivars().tab_drag.borrow_mut() = Some(TabDrag { source, index });
+    }
+
+    /// 탭 끌기가 끝났습니다(놓았든 취소했든).
+    pub(super) fn end_tab_drag(&self) {
+        self.ivars().tab_drag.borrow_mut().take();
+        for pane in self.windows().iter().flat_map(|ui| ui.panes()) {
+            pane.show_drop_hint(None);
+        }
+    }
+
+    pub(super) fn is_dragging_tab(&self) -> bool {
+        self.ivars().tab_drag.borrow().is_some()
+    }
+
+    /// 탭 막대의 `at` 자리에 끌어 온 탭을 놓습니다.
+    pub(super) fn drop_tab_in_bar(&self, strip: &NSView, at: usize) -> bool {
+        let drag = self.ivars().tab_drag.borrow().clone();
+        let (Some(drag), Some(target)) = (drag, self.pane_holding_view(strip)) else {
+            return false;
+        };
+        self.move_tab(&drag.source, drag.index, &target, Some(at));
+        true
+    }
+
+    /// 칸의 보기 영역 위에서 끄는 동안: 탭이면 놓일 곳을 보이고, 파일이면 열 수 있는지 봅니다.
+    pub(super) fn drag_over(
+        &self,
+        info: &ProtocolObject<dyn NSDraggingInfo>,
+        target: &NSView,
+    ) -> NSDragOperation {
+        if !self.is_dragging_tab() {
+            return if dropped_file(info).is_some() {
+                NSDragOperation::Copy
+            } else {
+                NSDragOperation::None
+            };
+        }
+        let pane = self.pane_holding_view(target);
+        let drop = pane.as_ref().and_then(|pane| self.content_drop_on(pane));
+        for other in self.windows().iter().flat_map(|ui| ui.panes()) {
+            let here = pane.as_ref().is_some_and(|pane| Rc::ptr_eq(pane, &other));
+            other.show_drop_hint(drop.filter(|_| here));
+        }
+        if drop.is_some() {
+            NSDragOperation::Move
+        } else {
+            NSDragOperation::None
+        }
+    }
+
+    pub(super) fn drag_exited(&self, target: &NSView) {
+        if let Some(pane) = self.pane_holding_view(target) {
+            pane.show_drop_hint(None);
+        }
+    }
+
+    /// 칸의 보기 영역에 놓았습니다: 탭이면 화면을 나누거나 그 칸으로 옮기고, 파일이면 엽니다.
+    pub(super) fn perform_drop(
+        &self,
+        info: &ProtocolObject<dyn NSDraggingInfo>,
+        target: &NSView,
+    ) -> bool {
+        let drag = self.ivars().tab_drag.borrow().clone();
+        let Some(drag) = drag else {
+            return self.open_dropped(info, target);
+        };
+        let Some(pane) = self.pane_holding_view(target) else {
+            return false;
+        };
+        pane.show_drop_hint(None);
+        match self.content_drop_on(&pane) {
+            Some(tabs::ContentDrop::Split) => {
+                let Some(ui) = self.window_for(pane.window()) else {
+                    return false;
+                };
+                self.hide_terminal();
+                let right = ui.add_pane(self);
+                self.move_tab(&drag.source, drag.index, &right, None);
+                true
+            }
+            Some(tabs::ContentDrop::Move) => {
+                self.move_tab(&drag.source, drag.index, &pane, None);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// 끌고 있는 탭을 `target` 칸의 보기 영역에 놓으면 할 일.
+    fn content_drop_on(&self, target: &Rc<Pane>) -> Option<tabs::ContentDrop> {
+        let drag = self.ivars().tab_drag.borrow().clone()?;
+        let ui = self.window_for(target.window())?;
+        tabs::content_drop(
+            Rc::ptr_eq(&drag.source, target),
+            ui.is_split(),
+            drag.source.tab_count(),
+        )
+    }
+
+    /// `source`의 `index` 탭을 `target`의 `at` 자리(없으면 지금 탭 오른쪽)로 옮깁니다.
+    /// 나눈 화면에서 탭을 모두 내보낸 칸은 닫습니다.
+    fn move_tab(&self, source: &Rc<Pane>, index: usize, target: &Rc<Pane>, at: Option<usize>) {
+        self.hide_terminal();
+        if Rc::ptr_eq(source, target) {
+            if let Some(at) = at {
+                source.move_tab(index, at);
+            }
+            return;
+        }
+        let Some(tab) = source.take_tab(index) else {
+            return;
+        };
+        target.put_tab(tab, at);
+        if let Some(ui) = self.window_for(target.window()) {
+            ui.focus(target);
+        }
+        if let Some(ui) = self.window_for(source.window()) {
+            if source.tab_count() == 0 && ui.is_split() {
+                ui.remove_pane(source);
+            }
+        }
+    }
+
+    /// `view`를 담은 칸. 포커스는 바꾸지 않습니다.
+    fn pane_holding_view(&self, view: &NSView) -> Option<Rc<Pane>> {
+        let window = view.window()?;
+        self.window_for(&window)?.pane_holding(view)
     }
 
     /// 탭 막대에서 누른 탭을 보입니다.

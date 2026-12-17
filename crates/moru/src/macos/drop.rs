@@ -1,4 +1,5 @@
-//! Files dropped on a pane open there, or in a new tab when the pane already shows one.
+//! Files dropped on a pane open there as a new tab. Tabs dragged onto a pane split the window or
+//! move to that pane (see `Delegate::perform_drop`).
 //!
 //! NSWindow does not pass dragging messages on to its delegate, so the pane's root view takes
 //! them. The markdown web view, even while hidden, takes any drag over the text and refuses it,
@@ -15,15 +16,6 @@ use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSRect};
 use objc2_pdf_kit::PDFView;
 use objc2_web_kit::{WKWebView, WKWebViewConfiguration};
 
-/// Copy for a drag that carries an openable file, none otherwise.
-fn operation(info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-    if super::dropped_file(info).is_some() {
-        NSDragOperation::Copy
-    } else {
-        NSDragOperation::None
-    }
-}
-
 define_class!(
     // A plain NSView; AppKit sends it dragging messages on the main thread.
     #[unsafe(super(NSView, NSResponder, NSObject))]
@@ -36,12 +28,22 @@ define_class!(
     unsafe impl NSDraggingDestination for PaneRoot {
         #[unsafe(method(draggingEntered:))]
         fn dragging_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-            operation(info)
+            self.ivars().drag_over(info, self)
+        }
+
+        #[unsafe(method(draggingUpdated:))]
+        fn dragging_updated(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            self.ivars().drag_over(info, self)
+        }
+
+        #[unsafe(method(draggingExited:))]
+        fn dragging_exited(&self, _info: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+            self.ivars().drag_exited(self);
         }
 
         #[unsafe(method(performDragOperation:))]
         fn perform_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-            self.ivars().open_dropped(info, self)
+            self.ivars().perform_drop(info, self)
         }
     }
 );
@@ -60,25 +62,27 @@ define_class!(
     unsafe impl NSDraggingDestination for DropWebView {
         #[unsafe(method(draggingEntered:))]
         fn dragging_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-            operation(info)
+            self.ivars().drag_over(info, self)
         }
 
         #[unsafe(method(draggingUpdated:))]
         fn dragging_updated(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-            operation(info)
+            self.ivars().drag_over(info, self)
         }
 
         #[unsafe(method(draggingExited:))]
-        fn dragging_exited(&self, _info: Option<&ProtocolObject<dyn NSDraggingInfo>>) {}
+        fn dragging_exited(&self, _info: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+            self.ivars().drag_exited(self);
+        }
 
         #[unsafe(method(prepareForDragOperation:))]
         fn prepare_for_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-            super::dropped_file(info).is_some()
+            self.ivars().is_dragging_tab() || super::dropped_file(info).is_some()
         }
 
         #[unsafe(method(performDragOperation:))]
         fn perform_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-            self.ivars().open_dropped(info, self)
+            self.ivars().perform_drop(info, self)
         }
 
         #[unsafe(method(concludeDragOperation:))]
@@ -100,25 +104,27 @@ define_class!(
     unsafe impl NSDraggingDestination for DropPdfView {
         #[unsafe(method(draggingEntered:))]
         fn dragging_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-            operation(info)
+            self.ivars().drag_over(info, self)
         }
 
         #[unsafe(method(draggingUpdated:))]
         fn dragging_updated(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-            operation(info)
+            self.ivars().drag_over(info, self)
         }
 
         #[unsafe(method(draggingExited:))]
-        fn dragging_exited(&self, _info: Option<&ProtocolObject<dyn NSDraggingInfo>>) {}
+        fn dragging_exited(&self, _info: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+            self.ivars().drag_exited(self);
+        }
 
         #[unsafe(method(prepareForDragOperation:))]
         fn prepare_for_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-            super::dropped_file(info).is_some()
+            self.ivars().is_dragging_tab() || super::dropped_file(info).is_some()
         }
 
         #[unsafe(method(performDragOperation:))]
         fn perform_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-            self.ivars().open_dropped(info, self)
+            self.ivars().perform_drop(info, self)
         }
 
         #[unsafe(method(concludeDragOperation:))]
@@ -133,9 +139,13 @@ pub(super) fn pane_root(delegate: &Delegate) -> Retained<NSView> {
     Retained::into_super(this)
 }
 
-/// Starts taking file drops on `view`.
+/// Starts taking file and tab drops on `view`.
 pub(super) fn accept(view: &NSView) {
-    view.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
+    let tab = super::tab_bar::tab_type();
+    view.registerForDraggedTypes(&NSArray::from_slice(&[
+        unsafe { NSPasteboardTypeFileURL },
+        &*tab,
+    ]));
 }
 
 /// A web view that opens files dropped on it in Moru instead of loading them.
@@ -155,5 +165,6 @@ pub(super) fn web_view(
 pub(super) fn pdf_view(delegate: &Delegate, frame: NSRect) -> Retained<PDFView> {
     let this = DropPdfView::alloc(delegate.mtm()).set_ivars(delegate.retain());
     let this: Retained<DropPdfView> = unsafe { msg_send![super(this), initWithFrame: frame] };
+    accept(&this);
     Retained::into_super(this)
 }

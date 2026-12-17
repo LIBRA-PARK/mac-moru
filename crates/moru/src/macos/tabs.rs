@@ -45,6 +45,39 @@ impl<T> TabList<T> {
         at
     }
 
+    /// `at` 자리에 탭을 넣고 그 탭을 보이게 합니다. 끝을 넘으면 맨 끝에 넣습니다.
+    pub fn insert(&mut self, at: usize, item: T) -> usize {
+        let at = at.min(self.items.len());
+        self.items.insert(at, item);
+        self.active = Some(at);
+        at
+    }
+
+    /// `from` 탭을 끌어 `to` 자리(옮기기 전 기준, 0부터 탭 개수까지) 앞에 놓습니다.
+    /// 보이던 탭은 옮긴 뒤에도 같은 탭이 보입니다. 옮긴 탭의 새 위치를 돌려줍니다.
+    pub fn move_item(&mut self, from: usize, to: usize) -> Option<usize> {
+        if from >= self.items.len() {
+            return None;
+        }
+        let to = to.min(self.items.len());
+        // 자기 뒤 칸으로 옮기면, 자기를 뺀 만큼 한 칸 당겨집니다.
+        let dest = if to > from { to - 1 } else { to };
+        let item = self.items.remove(from);
+        self.items.insert(dest, item);
+        self.active = self.active.map(|active| {
+            if active == from {
+                dest
+            } else if from < active && active <= dest {
+                active - 1
+            } else if dest <= active && active < from {
+                active + 1
+            } else {
+                active
+            }
+        });
+        Some(dest)
+    }
+
     /// 범위 밖의 위치는 무시합니다.
     pub fn set_active(&mut self, index: usize) {
         if index < self.items.len() {
@@ -79,6 +112,34 @@ impl<T> TabList<T> {
             }
         })
     }
+}
+
+/// 탭을 칸의 보기 영역에 놓았을 때 할 일.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ContentDrop {
+    /// 화면을 나누고 오른쪽 새 칸으로 옮깁니다.
+    Split,
+    /// 놓은 칸으로 옮깁니다.
+    Move,
+}
+
+/// 탭을 보기 영역에 놓았을 때 할 일. 자기 칸에 놓으면 나누되, 탭이 하나뿐이면 나눌 게
+/// 없습니다. 이미 나눈 창(칸은 둘까지)에서는 다른 칸에 놓을 때만 옮깁니다.
+pub(super) fn content_drop(
+    same_pane: bool,
+    split: bool,
+    source_tabs: usize,
+) -> Option<ContentDrop> {
+    match (same_pane, split) {
+        (false, _) => Some(ContentDrop::Move),
+        (true, false) if source_tabs > 1 => Some(ContentDrop::Split),
+        _ => None,
+    }
+}
+
+/// 탭 막대에서 `x`에 놓을 때 들어갈 자리: 가운데가 `x`보다 왼쪽인 탭의 수.
+pub(super) fn insertion_index(centers: &[f64], x: f64) -> usize {
+    centers.iter().filter(|&&center| center < x).count()
 }
 
 /// 탭에 보일 이름. 이름이 같은 파일이 여럿이면 VS Code처럼 상위 폴더 이름을 덧붙입니다.
@@ -168,6 +229,70 @@ mod tests {
         list.remove(2);
         assert_eq!(list.active(), Some(0));
         assert_eq!(list.remove(5), None);
+    }
+
+    #[test]
+    fn inserts_a_moved_in_tab_where_it_was_dropped() {
+        let mut list = tabs(&["a", "b"], 0);
+        assert_eq!(list.insert(1, "x"), 1);
+        assert_eq!(
+            (names(&list), list.active()),
+            (vec!["a", "x", "b"], Some(1))
+        );
+        assert_eq!(list.insert(9, "y"), 3);
+        assert_eq!(names(&list), ["a", "x", "b", "y"]);
+    }
+
+    #[test]
+    fn drags_a_tab_to_a_new_place_keeping_the_shown_one() {
+        // 오른쪽으로: c를 a 앞(0)이 아니라 끝(3)으로.
+        let mut list = tabs(&["a", "b", "c"], 0);
+        assert_eq!(list.move_item(0, 3), Some(2));
+        assert_eq!(
+            (names(&list), list.active()),
+            (vec!["b", "c", "a"], Some(2))
+        );
+        // 왼쪽으로: 보이는 탭 b(1)는 한 칸 밀립니다.
+        let mut list = tabs(&["a", "b", "c"], 1);
+        assert_eq!(list.move_item(2, 0), Some(0));
+        assert_eq!(
+            (names(&list), list.active()),
+            (vec!["c", "a", "b"], Some(2))
+        );
+        // 보이는 탭 b(1)를 앞질러 오른쪽으로 옮기면 한 칸 당겨집니다.
+        let mut list = tabs(&["a", "b", "c"], 1);
+        assert_eq!(list.move_item(0, 2), Some(1));
+        assert_eq!(
+            (names(&list), list.active()),
+            (vec!["b", "a", "c"], Some(0))
+        );
+        // 제자리에 놓으면 그대로입니다.
+        let mut list = tabs(&["a", "b", "c"], 2);
+        assert_eq!(list.move_item(1, 2), Some(1));
+        assert_eq!(list.move_item(1, 1), Some(1));
+        assert_eq!(
+            (names(&list), list.active()),
+            (vec!["a", "b", "c"], Some(2))
+        );
+        assert_eq!(list.move_item(7, 0), None);
+    }
+
+    #[test]
+    fn splits_on_its_own_pane_and_moves_to_the_other() {
+        use ContentDrop::*;
+        assert_eq!(content_drop(true, false, 3), Some(Split));
+        assert_eq!(content_drop(true, false, 1), None);
+        assert_eq!(content_drop(true, true, 3), None);
+        assert_eq!(content_drop(false, true, 1), Some(Move));
+    }
+
+    #[test]
+    fn drops_between_tabs_by_their_centers() {
+        let centers = [50.0, 150.0, 250.0];
+        assert_eq!(insertion_index(&centers, 10.0), 0);
+        assert_eq!(insertion_index(&centers, 120.0), 1);
+        assert_eq!(insertion_index(&centers, 999.0), 3);
+        assert_eq!(insertion_index(&[], 40.0), 0);
     }
 
     #[test]
