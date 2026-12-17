@@ -1,12 +1,14 @@
 //! One document area of a window: the empty prompt, or the reader (preview, text, hex) with its
-//! footer. A window shows one pane, or two side by side when split.
+//! tab bar and footer. A window shows one pane, or two side by side when split.
 use super::file::{Mode, Native, OpenFile, Rendered};
 use super::line_ruler::{line_range, LineRuler};
 use super::settings::Settings;
 use super::strings::strings;
+use super::tab_bar::{TabBar, TabLabel, TAB_BAR_HEIGHT};
+use super::tabs::{tab_names, ContentDrop, TabList};
 use super::window::{
-    bar, button, fade_in, fill, fill_below, indigo, markdown_view, paper, welcome_view,
-    FOOTER_HEIGHT,
+    bar, button, fade_in, fill, fill_below, indigo, markdown_view, paper, segment_indigo,
+    welcome_view, FOOTER_HEIGHT,
 };
 use super::Delegate;
 use block2::RcBlock;
@@ -15,16 +17,17 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{sel, AllocAnyThread, MainThreadOnly, Message};
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSAnimationContext, NSButton, NSColor, NSFont, NSImage,
-    NSImageScaling, NSImageSymbolConfiguration, NSImageView, NSLayoutYAxisAnchor, NSMenuItem,
-    NSScrollView, NSSegmentedControl, NSSplitView, NSStackView, NSTextField, NSTextView, NSView,
-    NSWindow, NSWorkspace,
+    NSAnimatablePropertyContainer, NSAnimationContext, NSBox, NSBoxType, NSButton, NSColor,
+    NSControlSize, NSFont, NSImage, NSImageScaling, NSImageSymbolConfiguration, NSImageView,
+    NSLayoutYAxisAnchor, NSMenuItem, NSScrollView, NSSegmentedControl, NSSplitView, NSStackView,
+    NSTextField, NSTextView, NSTitlePosition, NSView, NSWindow, NSWorkspace,
 };
-use objc2_foundation::{ns_string, NSArray, NSPoint, NSRange, NSSize, NSString, NSURL};
+use objc2_foundation::{ns_string, NSArray, NSPoint, NSRange, NSRect, NSSize, NSString, NSURL};
 use objc2_pdf_kit::{PDFDocument, PDFView};
 use objc2_quick_look_ui::{QLPreviewView, QLPreviewViewStyle};
 use objc2_web_kit::WKWebView;
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
@@ -32,17 +35,31 @@ use std::rc::Rc;
 const REVEAL: f64 = 0.16;
 const SWITCH: f64 = 0.12;
 
+/// 열어 둔 파일 하나. 보이지 않는 동안에는 파일과 보던 자리를 여기에 맡겨 둡니다.
+pub(super) struct Tab {
+    url: Retained<NSURL>,
+    /// 보이는 탭의 파일은 `Pane::file`에 있으므로 비어 있습니다.
+    parked: Option<OpenFile>,
+    mode: Mode,
+    origin: NSPoint,
+}
+
 pub(super) struct Pane {
     pub root: Retained<NSView>,
     window: Retained<NSWindow>,
-    /// The window's view switch; a pane updates it only while it has the focus.
+    /// 이 칸의 보기 전환(미리보기, 텍스트, 16진수). 아래 상태바 오른쪽에 있습니다.
     modes: Retained<NSSegmentedControl>,
+    tab_bar: TabBar,
+    tabs: RefCell<TabList<Tab>>,
+    /// 탭을 보기 영역 위로 끌 때, 놓으면 탭이 갈 곳을 덮는 반투명한 판.
+    drop_hint: Retained<NSBox>,
     focused: Cell<bool>,
     mode: Cell<Mode>,
     /// Whether the preview and text segments can be chosen for the open file.
     can: Cell<(bool, bool)>,
     /// The open file's URL, for the window title; kept apart from `file`, which callers borrow.
     shown_url: RefCell<Option<Retained<NSURL>>>,
+    /// 보이는 탭의 파일.
     pub file: RefCell<Option<OpenFile>>,
     welcome: Retained<NSStackView>,
     reader: Retained<NSView>,
@@ -76,7 +93,6 @@ impl Pane {
         delegate: &Delegate,
         window: &NSWindow,
         top: &NSLayoutYAxisAnchor,
-        modes: &NSSegmentedControl,
         parent: &NSSplitView,
         settings: Rc<Cell<Settings>>,
         line_numbers: Rc<Cell<bool>>,
@@ -91,6 +107,8 @@ impl Pane {
         let reader = NSView::new(mtm);
         fill(&root, &reader, 0.0, 0.0);
         reader.setHidden(true);
+        let tab_bar = TabBar::new(delegate, &reader, top);
+        let below_tabs = tab_bar.view.bottomAnchor();
 
         let scroll = NSTextView::scrollableTextView(mtm);
         let text = scroll
@@ -110,8 +128,9 @@ impl Pane {
         let ruler = LineRuler::new(&scroll, &text);
         scroll.setVerticalRulerView(Some(&ruler));
         scroll.setHasVerticalRuler(true);
-        // The scroll view insets its own content below the title bar, so text scrolls under it.
-        fill(&reader, &scroll, 0.0, FOOTER_HEIGHT);
+        // 탭 막대 아래에서 시작하므로 제목 막대만큼 안쪽으로 밀 필요가 없습니다.
+        scroll.setAutomaticallyAdjustsContentInsets(false);
+        fill_below(&reader, &scroll, &below_tabs, FOOTER_HEIGHT);
 
         // Normal style embeds a read-only Quick Look view; it closes with its window.
         let preview = unsafe {
@@ -122,7 +141,7 @@ impl Pane {
             )
         };
         if let Some(view) = &preview {
-            fill_below(&reader, view, top, FOOTER_HEIGHT);
+            fill_below(&reader, view, &below_tabs, FOOTER_HEIGHT);
             view.setHidden(true);
             // Let a dropped file fall through to the pane, which opens it.
             view.unregisterDraggedTypes();
@@ -139,12 +158,12 @@ impl Pane {
         // Holds the PDF or image view only while one is on screen: either view, even hidden,
         // makes AppKit refuse file drags anywhere over the pane.
         let native = NSView::new(mtm);
-        fill_below(&reader, &native, top, FOOTER_HEIGHT);
+        fill_below(&reader, &native, &below_tabs, FOOTER_HEIGHT);
         native.setHidden(true);
         let markdown_view = markdown_view(delegate, scroll.frame());
         // The delegate outlives the window and implements the navigation policy method.
         unsafe { markdown_view.setNavigationDelegate(Some(ProtocolObject::from_ref(delegate))) };
-        fill_below(&reader, &markdown_view, top, FOOTER_HEIGHT);
+        fill_below(&reader, &markdown_view, &below_tabs, FOOTER_HEIGHT);
         markdown_view.setHidden(true);
 
         let s = strings();
@@ -197,8 +216,21 @@ impl Pane {
             mtm,
         );
         pager.setSpacing(6.0);
-        let info =
-            NSStackView::stackViewWithViews(&NSArray::<NSView>::from_slice(&[&pager, &size]), mtm);
+        let modes = NSSegmentedControl::new(mtm);
+        modes.setSelectedSegmentBezelColor(Some(&segment_indigo()));
+        modes.setControlSize(NSControlSize::Small);
+        modes.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+        modes.setEnabled(false);
+        set_mode_segments(&modes, true);
+        // Delegate implements changeMode: with the single sender argument.
+        unsafe {
+            modes.setTarget(Some(delegate));
+            modes.setAction(Some(sel!(changeMode:)));
+        }
+        let info = NSStackView::stackViewWithViews(
+            &NSArray::<NSView>::from_slice(&[&pager, &size, &modes]),
+            mtm,
+        );
         info.setSpacing(16.0);
         let footer = bar(mtm, &reader, &kind, &info, FOOTER_HEIGHT);
         footer
@@ -206,10 +238,23 @@ impl Pane {
             .constraintEqualToAnchor(&reader.bottomAnchor())
             .setActive(true);
 
+        // 다른 뷰 위에 그리도록 맨 나중에 넣습니다. 자리는 보일 때 정합니다.
+        let drop_hint = NSBox::new(mtm);
+        drop_hint.setBoxType(NSBoxType::Custom);
+        drop_hint.setTitlePosition(NSTitlePosition::NoTitle);
+        // 테두리 없이 옅은 먹색만 깝니다. 쪽빛과 상자는 크롬에 쓰지 않습니다.
+        drop_hint.setBorderWidth(0.0);
+        drop_hint.setFillColor(&NSColor::labelColor().colorWithAlphaComponent(0.08));
+        drop_hint.setHidden(true);
+        root.addSubview(&drop_hint);
+
         Rc::new(Self {
             root,
             window: window.retain(),
-            modes: modes.retain(),
+            modes,
+            tab_bar,
+            tabs: RefCell::default(),
+            drop_hint,
             focused: Cell::new(false),
             mode: Cell::new(Mode::Text),
             can: Cell::new((false, false)),
@@ -256,7 +301,7 @@ impl Pane {
         std::ptr::eq(&*self.markdown_view, web)
     }
 
-    /// Takes or gives up the focus; the focused pane drives the view switch and the title.
+    /// Takes or gives up the focus; the focused pane drives the window title.
     pub fn set_focused(&self, on: bool) {
         self.focused.set(on);
         // The other pane's footer steps back so the focused one reads as current.
@@ -266,8 +311,8 @@ impl Pane {
             NSColor::tertiaryLabelColor()
         };
         self.status.setTextColor(Some(&*color));
+        // 보기 전환은 칸마다 따로 있어 늘 자기 파일을 따르므로, 제목만 맞춥니다.
         if on {
-            self.sync_modes();
             self.sync_title();
         }
     }
@@ -278,17 +323,24 @@ impl Pane {
     }
 
     fn sync_modes(&self) {
-        if !self.focused.get() {
-            return;
-        }
         let open = self.shown_url.borrow().is_some();
         let (preview, text) = self.can.get();
+        // 빈 창은 세 버튼을 모두 흐리게 두고, 파일을 열면 미리보기가 없는 파일에서 그 버튼을 뺍니다.
+        set_mode_segments(&self.modes, preview || !open);
         self.modes.setEnabled(open);
-        self.modes
-            .setEnabled_forSegment(preview, Mode::Preview as isize);
-        self.modes.setEnabled_forSegment(text, Mode::Text as isize);
-        self.modes
-            .setSelectedSegment(if open { self.mode.get() as isize } else { -1 });
+        for segment in 0..self.modes.segmentCount() {
+            let enabled = match mode_of_segment(&self.modes, segment) {
+                Mode::Preview => preview,
+                Mode::Text => text,
+                Mode::Hex => true,
+            };
+            self.modes.setEnabled_forSegment(enabled, segment);
+        }
+        if open {
+            self.modes.selectSegmentWithTag(self.mode.get() as isize);
+        } else {
+            self.modes.setSelectedSegment(-1);
+        }
     }
 
     fn sync_title(&self) {
@@ -304,8 +356,228 @@ impl Pane {
         self.window.setTitlebarAppearsTransparent(url.is_none());
     }
 
-    /// Back to the empty prompt, as at launch. Clearing Quick Look also stops playing media.
+    /// 이 칸의 탭을 모두 닫고 빈 화면으로 돌아갑니다.
     pub fn closed(&self) {
+        self.file.borrow_mut().take();
+        *self.tabs.borrow_mut() = TabList::default();
+        self.show_empty();
+        self.refresh_tabs();
+    }
+
+    /// The view chosen in the footer switch.
+    pub fn chosen_mode(&self) -> Mode {
+        match self.modes.selectedSegment() {
+            -1 => Mode::Hex,
+            segment => mode_of_segment(&self.modes, segment),
+        }
+    }
+
+    /// `url`을 이미 연 탭의 위치.
+    pub fn tab_for(&self, url: &NSURL) -> Option<usize> {
+        let path = url.path();
+        self.tabs.borrow().position(|tab| tab.url.path() == path)
+    }
+
+    pub fn active_tab(&self) -> Option<usize> {
+        self.tabs.borrow().active()
+    }
+
+    pub fn tab_count(&self) -> usize {
+        self.tabs.borrow().len()
+    }
+
+    /// 지금 탭 오른쪽에 새 탭을 열어 `file`을 보입니다.
+    pub fn add_tab(&self, file: OpenFile) {
+        self.park();
+        self.tabs.borrow_mut().open(Tab {
+            url: file.url.clone(),
+            parked: None,
+            mode: Mode::Text,
+            origin: NSPoint::ZERO,
+        });
+        self.opened(&file);
+        *self.file.borrow_mut() = Some(file);
+        self.refresh_tabs();
+    }
+
+    /// 다른 탭으로 바꿉니다. 떠나는 탭은 보기와 스크롤 위치를 기억합니다.
+    pub fn activate(&self, index: usize) {
+        if index >= self.tab_count() || self.active_tab() == Some(index) {
+            return;
+        }
+        self.park();
+        self.tabs.borrow_mut().set_active(index);
+        self.bring_active();
+        self.refresh_tabs();
+    }
+
+    /// 다음(또는 이전) 탭으로 갑니다. 끝에서는 반대쪽 끝으로 돌아갑니다.
+    pub fn step_tab(&self, forward: bool) {
+        // 빌림을 먼저 풀어야 activate가 목록을 바꿀 수 있습니다.
+        let next = self.tabs.borrow().neighbor(forward);
+        if let Some(index) = next {
+            self.activate(index);
+        }
+    }
+
+    /// 탭을 닫습니다. 보이던 탭이면 오른쪽(없으면 왼쪽) 탭이 보이고, 마지막 탭이면 빈 화면이 됩니다.
+    pub fn close_tab(&self, index: usize) {
+        let was_active = self.active_tab() == Some(index);
+        if self.tabs.borrow_mut().remove(index).is_none() {
+            return;
+        }
+        if was_active {
+            self.file.borrow_mut().take();
+            if self.active_tab().is_some() {
+                self.bring_active();
+            } else {
+                self.show_empty();
+            }
+        }
+        self.refresh_tabs();
+    }
+
+    /// 같은 칸 안에서 `from` 탭을 `to` 자리(옮기기 전 기준) 앞으로 옮깁니다.
+    pub fn move_tab(&self, from: usize, to: usize) {
+        if self.tabs.borrow_mut().move_item(from, to).is_some() {
+            self.refresh_tabs();
+        }
+    }
+
+    /// 다른 칸으로 옮기려고 탭을 꺼냅니다. 보이던 탭이면 이웃 탭이나 빈 화면이 보입니다.
+    pub fn take_tab(&self, index: usize) -> Option<Tab> {
+        let was_active = self.active_tab() == Some(index);
+        if was_active {
+            self.park();
+        }
+        let tab = self.tabs.borrow_mut().remove(index)?;
+        if was_active {
+            if self.active_tab().is_some() {
+                self.bring_active();
+            } else {
+                self.show_empty();
+            }
+        }
+        self.refresh_tabs();
+        Some(tab)
+    }
+
+    /// 다른 칸에서 꺼낸 탭을 `at` 자리(없으면 지금 탭 오른쪽)에 넣고 보입니다.
+    pub fn put_tab(&self, tab: Tab, at: Option<usize>) {
+        self.park();
+        {
+            let mut tabs = self.tabs.borrow_mut();
+            match at {
+                Some(at) => tabs.insert(at, tab),
+                None => tabs.open(tab),
+            };
+        }
+        self.bring_active();
+        self.refresh_tabs();
+    }
+
+    /// 탭을 끌어 보기 영역 위에 있을 때 놓일 곳을 덮어 보여 줍니다. `None`이면 숨깁니다.
+    pub fn show_drop_hint(&self, drop: Option<ContentDrop>) {
+        let Some(drop) = drop else {
+            self.drop_hint.setHidden(true);
+            return;
+        };
+        // 탭 막대와 상태바 사이, 나눌 때는 그 오른쪽 절반. 빈 칸은 제목 막대 아래 전체.
+        let bounds = self.root.bounds();
+        let top = if self.reader.isHidden() {
+            bounds.size.height - TAB_BAR_HEIGHT
+        } else {
+            let tabs = self.tab_bar.view.frame();
+            self.root
+                .convertRect_fromView(tabs, Some(&self.reader))
+                .origin
+                .y
+        };
+        let bottom = if self.reader.isHidden() {
+            0.0
+        } else {
+            FOOTER_HEIGHT
+        };
+        let (x, width) = match drop {
+            ContentDrop::Split => (bounds.size.width / 2.0, bounds.size.width / 2.0),
+            ContentDrop::Move => (0.0, bounds.size.width),
+        };
+        let inset = 6.0;
+        self.drop_hint.setFrame(NSRect::new(
+            NSPoint::new(x + inset, bottom + inset),
+            NSSize::new(
+                (width - inset * 2.0).max(0.0),
+                (top - bottom - inset * 2.0).max(0.0),
+            ),
+        ));
+        self.drop_hint.setHidden(false);
+    }
+
+    /// 보이는 파일을 그 탭에 맡깁니다.
+    fn park(&self) {
+        let Some(file) = self.file.borrow_mut().take() else {
+            return;
+        };
+        let origin = self.scroll.contentView().documentVisibleRect().origin;
+        let mut tabs = self.tabs.borrow_mut();
+        let Some(index) = tabs.active() else { return };
+        if let Some(tab) = tabs.get_mut(index) {
+            tab.parked = Some(file);
+            tab.mode = self.mode.get();
+            tab.origin = origin;
+        }
+    }
+
+    /// 활성 탭에 맡겨 둔 파일을 꺼내 보던 보기와 자리로 보입니다.
+    fn bring_active(&self) {
+        let parked = {
+            let mut tabs = self.tabs.borrow_mut();
+            let index = tabs.active();
+            index
+                .and_then(|i| tabs.get_mut(i))
+                .and_then(|tab| tab.parked.take().map(|file| (file, tab.mode, tab.origin)))
+        };
+        let Some((file, mode, origin)) = parked else {
+            return;
+        };
+        *self.shown_url.borrow_mut() = Some(file.url.clone());
+        self.sync_title();
+        self.welcome.setHidden(true);
+        self.reader.setHidden(false);
+        self.display(&file, mode);
+        if !self.scroll.isHidden() {
+            let clip = self.scroll.contentView();
+            clip.scrollToPoint(origin);
+            self.scroll.reflectScrolledClipView(&clip);
+        }
+        *self.file.borrow_mut() = Some(file);
+    }
+
+    fn refresh_tabs(&self) {
+        let tabs = self.tabs.borrow();
+        let paths: Vec<PathBuf> = tabs
+            .iter()
+            .map(|tab| {
+                tab.url
+                    .path()
+                    .map(|p| PathBuf::from(p.to_string()))
+                    .unwrap_or_default()
+            })
+            .collect();
+        let names = tab_names(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>());
+        let labels: Vec<TabLabel> = names
+            .into_iter()
+            .zip(&paths)
+            .map(|(name, path)| TabLabel {
+                name,
+                path: path.to_string_lossy().into_owned(),
+            })
+            .collect();
+        self.tab_bar.show(&labels, tabs.active());
+    }
+
+    /// Back to the empty prompt, as at launch. Clearing Quick Look also stops playing media.
+    fn show_empty(&self) {
         if let Some(view) = &self.preview {
             unsafe { view.setPreviewItem(None) };
             view.setHidden(true);
@@ -324,7 +596,7 @@ impl Pane {
         self.sync_title();
     }
 
-    pub fn opened(&self, file: &OpenFile) {
+    fn opened(&self, file: &OpenFile) {
         *self.shown_url.borrow_mut() = Some(file.url.clone());
         self.sync_title();
         self.welcome.setHidden(true);
@@ -428,9 +700,11 @@ impl Pane {
         let decoded = file
             .encoding
             .and_then(|encoding| encoding.decode(&file.page));
-        let can_preview = self.preview.is_some() || file.rendered.is_some();
+        // 텍스트 파일의 Quick Look은 텍스트 보기와 같은 내용이라 미리보기를 내지 않습니다.
+        let can_preview = file.has_preview() && (self.preview.is_some() || file.rendered.is_some());
         let old = self.shown().retain();
         let mode = match requested {
+            Mode::Preview if !can_preview && decoded.is_some() => Mode::Text,
             Mode::Preview if !can_preview => Mode::Hex,
             Mode::Text if decoded.is_none() => Mode::Hex,
             other => other,
@@ -637,5 +911,35 @@ impl Pane {
     pub fn set_page_number(&self, number: u64) {
         self.page_input
             .setStringValue(&NSString::from_str(&number.to_string()));
+    }
+}
+
+/// 보기 버튼을 [미리보기,] 텍스트, 16진수로 맞춥니다. 각 버튼의 태그가 `Mode` 값입니다.
+fn set_mode_segments(modes: &NSSegmentedControl, with_preview: bool) {
+    let s = strings();
+    let all = [
+        (Mode::Preview, s.mode_preview),
+        (Mode::Text, s.mode_text),
+        (Mode::Hex, s.mode_hex),
+    ];
+    let shown: Vec<_> = all
+        .into_iter()
+        .filter(|(mode, _)| with_preview || *mode != Mode::Preview)
+        .collect();
+    if modes.segmentCount() == shown.len() as isize {
+        return;
+    }
+    modes.setSegmentCount(shown.len() as isize);
+    for (segment, (mode, title)) in shown.into_iter().enumerate() {
+        modes.setLabel_forSegment(&NSString::from_str(title), segment as isize);
+        modes.setTag_forSegment(mode as isize, segment as isize);
+    }
+}
+
+fn mode_of_segment(modes: &NSSegmentedControl, segment: isize) -> Mode {
+    match modes.tagForSegment(segment) {
+        0 => Mode::Preview,
+        1 => Mode::Text,
+        _ => Mode::Hex,
     }
 }

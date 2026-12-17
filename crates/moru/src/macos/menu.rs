@@ -134,15 +134,9 @@ pub(super) fn install(app: &NSApplication, delegate: &Delegate) {
             ns_string!("["),
         );
         files.setTarget(Some(delegate));
+        // ⌘W closes the current tab first; the window closes (and the app quits) once it is empty.
         file.addItemWithTitle_action_keyEquivalent(
-            &NSString::from_str(s.new_tab),
-            Some(sel!(newTab:)),
-            ns_string!("t"),
-        )
-        .setTarget(Some(delegate));
-        // ⌘W closes the document first; the window closes (and the app quits) once it is empty.
-        file.addItemWithTitle_action_keyEquivalent(
-            &NSString::from_str(s.close_document),
+            &NSString::from_str(s.close_tab),
             Some(sel!(closeDocument:)),
             ns_string!("w"),
         )
@@ -225,6 +219,9 @@ pub(super) fn install(app: &NSApplication, delegate: &Delegate) {
         (s.go_to_line, sel!(goToLine:), "l"),
         (s.split_pane, sel!(splitPane:), "\\"),
         (s.close_pane, sel!(closePane:), "|"),
+        // 대괄호에 Shift를 더한 키입니다(⇧⌘] / ⇧⌘[), Safari와 VS Code처럼.
+        (s.next_tab, sel!(nextTab:), "}"),
+        (s.previous_tab, sel!(previousTab:), "{"),
     ] {
         unsafe {
             view.addItemWithTitle_action_keyEquivalent(
@@ -293,7 +290,16 @@ pub(super) fn shortcut_label(key: &str, flags: NSEventModifierFlags) -> String {
     if key.is_empty() {
         return String::new();
     }
-    let shift = flags.contains(NSEventModifierFlags::Shift) || key.chars().any(char::is_uppercase);
+    // Shift를 눌러야 나오는 기호는 메뉴 막대처럼 원래 키에 ⇧를 붙여 적습니다.
+    let (key, shifted) = match key {
+        "{" => ("[", true),
+        "}" => ("]", true),
+        "|" => ("\\", true),
+        other => (other, false),
+    };
+    let shift = shifted
+        || flags.contains(NSEventModifierFlags::Shift)
+        || key.chars().any(char::is_uppercase);
     [
         (flags.contains(NSEventModifierFlags::Control), "⌃"),
         (flags.contains(NSEventModifierFlags::Option), "⌥"),
@@ -382,6 +388,9 @@ mod tests {
         assert_eq!(shortcut_label("G", command), "⇧⌘G");
         assert_eq!(shortcut_label("W", command), "⇧⌘W");
         assert_eq!(shortcut_label("\\", command), "⌘\\");
+        assert_eq!(shortcut_label("}", command), "⇧⌘]");
+        assert_eq!(shortcut_label("{", command), "⇧⌘[");
+        assert_eq!(shortcut_label("|", command), "⇧⌘\\");
         assert_eq!(
             shortcut_label("f", command | NSEventModifierFlags::Control),
             "⌃⌘F"

@@ -54,11 +54,10 @@ spacing:
   chip-gap: "7px"
   pager-gap: "6px"
   bar-inset: "16px"
-  toolbar-trailing: "14px"
+  tab-bar: "32px"
   info-gap: "16px"
   text-inset-x: "28px"
   text-inset-y: "20px"
-  toolbar: "40px"
   footer: "32px"
 components:
   segment-selected:
@@ -72,8 +71,9 @@ components:
     typography: "{typography.status}"
     height: "{spacing.footer}"
     padding: "0 16px"
-  toolbar-accessory:
-    height: "{spacing.toolbar}"
+  tab-bar:
+    backgroundColor: "{colors.paper}"
+    height: "{spacing.tab-bar}"
   toolbar-icon:
     textColor: "secondaryLabelColor"
   empty-mark:
@@ -99,7 +99,7 @@ Everything else is native AppKit: the system title bar with the file's proxy ico
 **Key Characteristics:**
 - Paper ground (`paper`) behind chrome and content alike; follows system light/dark.
 - One indigo, in the chrome only on the selected view segment and the footer status dot.
-- Two full-width hairlines: under the toolbar and above the footer. Nothing else is boxed.
+- Two full-width hairlines: under the tab bar and above the footer. Nothing else is boxed.
 - Monochrome toolbar icons; numbers in tabular figures; hex in SF Mono.
 - The file fades up 160 ms on open, views cross-fade 120 ms, Reduce Motion makes both instant.
 
@@ -146,9 +146,9 @@ A warm neutral paper-and-ink palette with a single deep indigo accent. Every col
 
 ## Layout
 
-The window is full-size content: the title bar is transparent while empty and becomes the standard translucent bar once a file is open. A title-bar accessory view (40px) sits under the title and holds the view switcher centred and the Open icon 14px from the trailing edge. Text and hex scroll under the title bar (the scroll view insets itself); Quick Look and Markdown, which cannot inset, start below the content layout guide.
+The window is full-size content: the title bar is transparent while empty and becomes the standard translucent bar once a file is open. The Open icon sits in a trailing title-bar accessory. Each pane starts with a 32px tab bar under the title bar; the file views start below it.
 
-The footer is a 32px row pinned to the bottom, transparent over the paper: kind/encoding with the indigo dot on the left (16px inset), the pager and size on the right (16px inset, 16px between groups, 6px inside the pager). The text view's content inset is 28px × 20px; Markdown pages are centred at 72ch with 28px/32px/48px padding.
+The footer is a 32px row pinned to the bottom, transparent over the paper: kind/encoding with the indigo dot on the left (16px inset), the pager, size and view switcher on the right (16px inset, 16px between groups, 6px inside the pager). The text view's content inset is 28px × 20px; Markdown pages are centred at 72ch with 28px/32px/48px padding.
 
 The empty window holds one mark and one line, centred, 14px apart. Minimum window size 660 × 320; default 860 × 560.
 
@@ -157,7 +157,7 @@ The empty window holds one mark and one line, centred, 14px apart. Minimum windo
 Flat. There are no shadows anywhere in the app or the Markdown stylesheet. Depth comes only from the system's own title-bar material over scrolled content and from the two hairlines.
 
 ### Named Rules
-**The Hairline Rule.** Exactly one full-width hairline under the toolbar accessory and one above the footer, both drawn by the app with the system separator box. The toolbar one is drawn by Moru because the system title-bar separator does not show over a title-bar accessory. Do not add boxes, borders or extra rules in the chrome.
+**The Hairline Rule.** Exactly one full-width hairline under the tab bar and one above the footer, both drawn by the app with the system separator box. Do not add boxes, borders or extra rules in the chrome; tabs have no dividers between them.
 
 ## Shapes
 
@@ -166,9 +166,14 @@ Native control shapes only (segmented control, push buttons, text field). The on
 ## Components
 
 ### View Switcher (segmented control)
-- Native `NSSegmentedControl`, three segments (Preview, Text, Hex / 미리보기, 텍스트, 16진수), centred in the toolbar accessory.
+- Native small `NSSegmentedControl` (11px label), three segments (Preview, Text, Hex / 미리보기, 텍스트, 16진수), at the trailing end of the footer, after the size. One per pane. Preview is left out for plain text files, whose preview would only repeat the text.
 - **Selected:** bezel `indigo-segment`, white label. **Unselected:** native.
 - **Disabled:** the whole control while the window is empty; single segments when the file cannot be shown that way.
+
+### Tab Bar
+- 32px, transparent over paper, hairline at the bottom. Tabs are 96–220px wide: 16px file icon, name (truncated in the middle, " · parent" added when two names match), borderless `xmark` close button.
+- **Shown tab:** name in `labelColor` at medium weight, close in `secondaryLabelColor`. **Other tabs:** regular weight `secondaryLabelColor`, close in `tertiaryLabelColor`. No fill, no indigo, no dividers.
+- Dragging a tab shows a 2px `labelColor` insertion line in the bar, or a borderless `labelColor` 8% wash over the half or whole pane it will land on. Both are transient and never indigo.
 
 ### Toolbar Icon Button
 - SF Symbol (`folder` for Open), borderless, tinted `secondaryLabelColor`. The title becomes tooltip and accessibility label.
@@ -178,7 +183,7 @@ Native control shapes only (segmented control, push buttons, text field). The on
 - 32px, transparent over paper, hairline on top. Left: 6 pt indigo dot, 7px gap, kind or encoding label (status type). Right: pager (native Previous/Next buttons, a 66px page field, "/ N" total) shown only for paged text/hex, then size in tabular figures.
 
 ### Empty Window
-- `rectangle.split.2x2` lattice symbol at 44 pt, light weight, in a 54px frame, tinted `lattice`; under it one prompt line ("읽을 파일을 선택하세요" / "Choose a file to read"). Nothing else; Open lives in the toolbar.
+- `rectangle.split.2x2` lattice symbol at 44 pt, light weight, in a 54px frame, tinted `lattice`; under it one prompt line ("읽을 파일을 선택하세요" / "Choose a file to read"). Nothing else; Open lives in the title bar.
 
 ### Rendered Markdown
 - Paper page, ink text, indigo links with 0.2em underline offset, lattice rules under h1/h2 and between table rows, `well` code with 6px radius, quiet blockquotes with a 1px left rule, tabular figures in tables.
@@ -199,6 +204,6 @@ Native control shapes only (segmented control, push buttons, text field). The on
 ### Don't:
 - **Don't** tint toolbar icons, buttons or hairlines indigo or the system accent.
 - **Don't** use a bordered toolbar bezel for icon buttons; it ignores the tint.
-- **Don't** rely on the system title-bar separator under the accessory; it does not show there.
+- **Don't** mark the shown tab with a fill, an accent line or indigo; weight and label colour do that.
 - **Don't** add shadows, cards or boxed panels; separate with the two hairlines only.
 - **Don't** add a second mark, button or line to the empty window.

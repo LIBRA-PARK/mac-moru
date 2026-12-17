@@ -21,7 +21,26 @@ open dist/Moru.app
 | 텍스트 | 첫 페이지에서 UTF-8 또는 BOM이 있는 UTF-16 LE/BE를 감지합니다. 텍스트를 선택해 복사할 수 있습니다. |
 | 16진수 | 모든 일반 파일의 원본 바이트를 16개씩 표시합니다. 왼쪽은 파일 시작점으로부터의 오프셋, 오른쪽은 출력 가능한 ASCII 문자입니다. |
 
+보기는 창 아래 상태바 오른쪽, 파일 크기 옆의 **미리보기 / 텍스트 / 16진수** 버튼으로 바꿉니다. 화면을 나누면 칸마다 따로 바꿀 수 있습니다. **미리보기** 버튼은 미리보기가 텍스트와 다른 것을 보여 줄 때만 나옵니다. 마크다운·데이터·ZIP·한글 문서처럼 읽어서 바꿔 보여 주는 파일, 이미지·PDF·미디어, 텍스트로 읽을 수 없는 파일이 해당하며, `.toml`·`.rs` 같은 일반 텍스트 파일에는 **텍스트 / 16진수**만 나옵니다.
+
 텍스트와 16진수 보기는 한 번에 16 KiB씩 읽습니다. 여러 페이지인 파일은 **이전**, **다음**으로 이동하거나 페이지 번호를 입력하고 Return을 누르세요. 페이지 경계에 걸린 한글과 이모지도 온전히 표시합니다. 디코딩할 수 없는 페이지를 만나면 해당 바이트를 16진수로 보여 줍니다.
+
+## 탭
+
+파일을 열 때마다 칸 위쪽의 탭 막대에 탭이 하나씩 생깁니다. 새 탭은 지금 탭 바로 오른쪽에 열리고, 이미 연 파일을 다시 열면 그 탭으로 갑니다. 탭은 보던 보기(미리보기, 텍스트, 16진수), 페이지, 인코딩, 스크롤 위치를 기억합니다. 이름이 같은 파일은 `README.md · app`처럼 상위 폴더 이름을 덧붙여 구분합니다.
+
+| 동작 | 방법 |
+| --- | --- |
+| 탭 보기 | 탭 클릭 |
+| 다음 탭 / 이전 탭 | ⇧⌘] / ⇧⌘[ (끝에서는 반대쪽 끝으로) |
+| 탭 닫기 | ⌘W, 탭의 ×, 가운데 버튼 클릭 |
+| 순서 바꾸기 | 탭을 끌어 막대의 다른 자리에 놓기 (들어갈 자리에 세로 선이 보입니다) |
+| 화면 나누기 | 탭을 끌어 그 칸의 보기 영역에 놓기: 오른쪽에 새 칸이 생기고 탭이 그리로 갑니다 |
+| 다른 칸으로 옮기기 | 탭을 끌어 다른 칸의 탭 막대(원하는 자리)나 보기 영역에 놓기 |
+
+보기 영역 위로 탭을 끌면 놓았을 때 탭이 갈 곳이 반투명하게 덮여 보입니다. 화면은 두 칸까지만 나누므로, 이미 나눈 창에서는 다른 칸으로 옮기기만 하고, 탭이 하나뿐인 칸은 나누지 않습니다. 나눈 화면에서 한 칸의 탭을 모두 다른 칸으로 옮기면 빈 칸은 닫힙니다. 탭은 창 밖으로 끌어 새 창을 만들 수 없습니다.
+
+보던 탭을 닫으면 오른쪽 탭이, 없으면 왼쪽 탭이 보입니다. 마지막 탭을 닫으면 빈 화면이 되고, 빈 화면에서 ⌘W를 한 번 더 누르면 나눈 화면이나 창이 닫힙니다. **⌘\\**로 화면을 나누면 칸마다 탭 막대가 따로 생기며, 끌어다 놓은 파일은 놓은 칸의 새 탭으로 열립니다. 탭은 칸 안에서만 쓰므로 macOS 창 탭은 쓰지 않습니다.
 
 ## 파일 찾기
 
@@ -96,7 +115,7 @@ Spotlight 색인을 쓰므로 Spotlight에서 제외한 폴더, 색인되지 않
 ## 모듈과 확장
 
 - [moru-reader](crates/reader/src/lib.rs)는 Rust 표준 라이브러리만 사용합니다. [document.rs](crates/reader/src/document.rs)가 읽기 전용 파일 핸들과 페이지 범위를 관리하고, [text.rs](crates/reader/src/text.rs)와 [hex.rs](crates/reader/src/hex.rs)가 바이트를 표시할 문자열로 바꿉니다.
-- [moru](crates/moru/src/macos/mod.rs)는 AppKit 이벤트를 처리합니다. [file.rs](crates/moru/src/macos/file.rs)가 열린 문서와 기본 보기 방식을 관리하고, [window.rs](crates/moru/src/macos/window.rs)가 현재 페이지나 Quick Look 미리보기를 표시합니다. [markdown.rs](crates/moru/src/macos/markdown.rs)는 마크다운을 HTML로 바꿔 웹뷰 미리보기에 넘깁니다. [search.rs](crates/moru/src/macos/search.rs)는 파일 찾기의 입력 해석·순위·경로 자동완성을, [search_panel.rs](crates/moru/src/macos/search_panel.rs)는 찾기 패널과 Spotlight 질의를 맡습니다.
+- [moru](crates/moru/src/macos/mod.rs)는 AppKit 이벤트를 처리합니다. [pane.rs](crates/moru/src/macos/pane.rs)가 칸 하나의 보기와 탭을, [tabs.rs](crates/moru/src/macos/tabs.rs)가 탭 순서와 닫은 뒤 보일 탭 같은 규칙을, [tab_bar.rs](crates/moru/src/macos/tab_bar.rs)가 탭 막대를 맡습니다. [file.rs](crates/moru/src/macos/file.rs)가 열린 문서와 기본 보기 방식을 관리하고, [window.rs](crates/moru/src/macos/window.rs)가 현재 페이지나 Quick Look 미리보기를 표시합니다. [markdown.rs](crates/moru/src/macos/markdown.rs)는 마크다운을 HTML로 바꿔 웹뷰 미리보기에 넘깁니다. [search.rs](crates/moru/src/macos/search.rs)는 파일 찾기의 입력 해석·순위·경로 자동완성을, [search_panel.rs](crates/moru/src/macos/search_panel.rs)는 찾기 패널과 Spotlight 질의를 맡습니다.
 - SSH는 [ssh.rs](crates/moru/src/macos/ssh.rs)(접속 정보와 명령), [ssh_store.rs](crates/moru/src/macos/ssh_store.rs)(저장), [ssh_window.rs](crates/moru/src/macos/ssh_window.rs)(목록), [ssh_card.rs](crates/moru/src/macos/ssh_card.rs)(카드), [ssh_editor.rs](crates/moru/src/macos/ssh_editor.rs)(편집 시트), [terminal.rs](crates/moru/src/macos/terminal.rs)(외부 터미널 실행), [terminal_pane.rs](crates/moru/src/macos/terminal_pane.rs)(내장 터미널 화면), [pty.rs](crates/moru/src/macos/pty.rs)(가상 터미널), [askpass.rs](crates/moru/src/macos/askpass.rs)(비밀번호 전달)로 나뉩니다.
 - 원격 파일은 [sftp.rs](crates/moru/src/macos/sftp.rs)(명령 실행과 목록 해석)와 [files_sidebar.rs](crates/moru/src/macos/files_sidebar.rs)(사이드바와 상태바)가 담당합니다.
 - 새 포맷을 직접 해석할 때는 `moru-reader`의 `Page::bytes()`를 입력으로 사용하는 디코더를 추가하고 앱에서 해당 보기를 선택하도록 연결합니다. macOS 전용 프레임워크는 데스크톱 크레이트에서만 참조합니다.

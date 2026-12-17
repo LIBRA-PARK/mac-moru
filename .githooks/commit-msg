@@ -1,0 +1,3 @@
+#!/bin/sh
+# Rejects commit messages that CI would reject. Enable with: make hooks
+exec "$(git rev-parse --show-toplevel)/scripts/conventions.sh" commit-msg "$1"

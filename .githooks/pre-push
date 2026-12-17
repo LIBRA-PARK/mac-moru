@@ -1,0 +1,3 @@
+#!/bin/sh
+# Checks the commits about to be pushed the way CI will. Enable with: make hooks
+exec "$(git rev-parse --show-toplevel)/scripts/conventions.sh" pre-push "$@"
