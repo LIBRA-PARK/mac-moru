@@ -2,7 +2,7 @@
 //! 탭을 끌어 순서를 바꾸거나 다른 칸의 막대나 보기 영역으로 옮길 수 있습니다.
 use super::strings::strings;
 use super::tabs::insertion_index;
-use super::window::{attach, hairline, indigo, paper, tab_ground};
+use super::window::{attach, hairline};
 use super::Delegate;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -11,11 +11,11 @@ use objc2_app_kit::{
     NSBox, NSBoxType, NSButton, NSColor, NSDragOperation, NSDraggingContext, NSDraggingDestination,
     NSDraggingInfo, NSDraggingItem, NSDraggingSession, NSDraggingSource, NSEvent, NSEventMask,
     NSEventType, NSFont, NSImage, NSImageView, NSLayoutConstraintOrientation, NSLayoutYAxisAnchor,
-    NSLineBreakMode, NSPasteboardItem, NSRectFill, NSResponder, NSStackView, NSTextField,
-    NSTitlePosition, NSView, NSWorkspace,
+    NSLineBreakMode, NSPasteboardItem, NSResponder, NSStackView, NSTextField, NSTitlePosition,
+    NSView, NSWorkspace,
 };
 use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{OnceCell, RefCell};
 
 pub(super) const TAB_BAR_HEIGHT: f64 = 32.0;
 const TAB_MAX_WIDTH: f64 = 220.0;
@@ -39,7 +39,6 @@ pub(super) struct TabLabel {
 pub(super) struct TabItemState {
     delegate: Retained<Delegate>,
     index: usize,
-    active: Cell<bool>,
     close: OnceCell<Retained<NSButton>>,
 }
 
@@ -79,27 +78,6 @@ define_class!(
     }
 
     impl TabItem {
-        // 보이는 탭은 내용과 같은 종이색에 위쪽 쪽빛 선, 나머지는 막대 바탕색입니다.
-        #[unsafe(method(drawRect:))]
-        fn draw_rect(&self, _dirty: NSRect) {
-            let bounds = self.bounds();
-            let active = self.ivars().active.get();
-            if active {
-                paper().setFill();
-                NSRectFill(bounds);
-                indigo().setFill();
-                NSRectFill(NSRect::new(
-                    NSPoint::new(0.0, bounds.size.height - 2.0),
-                    NSSize::new(bounds.size.width, 2.0),
-                ));
-            }
-            NSColor::separatorColor().setFill();
-            NSRectFill(NSRect::new(
-                NSPoint::new(bounds.size.width - 1.0, 0.0),
-                NSSize::new(1.0, bounds.size.height),
-            ));
-        }
-
         // 닫기 버튼 말고는 탭 전체가 클릭을 받습니다.
         #[unsafe(method(hitTest:))]
         fn hit_test(&self, point: NSPoint) -> *mut NSView {
@@ -187,7 +165,6 @@ impl TabItem {
         let this = Self::alloc(mtm).set_ivars(TabItemState {
             delegate: delegate.retain(),
             index,
-            active: Cell::new(active),
             close: OnceCell::new(),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -202,7 +179,14 @@ impl TabItem {
         icon.unregisterDraggedTypes();
 
         let title = NSTextField::labelWithString(&NSString::from_str(&label.name), mtm);
-        title.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+        // 보이는 탭은 굵기와 글자색으로만 구분합니다. 바탕과 쪽빛은 쓰지 않습니다(DESIGN.md의 두 자리 규칙).
+        let font = if active {
+            // 0.23은 NSFontWeightMedium 값입니다.
+            NSFont::systemFontOfSize_weight(12.0, 0.23)
+        } else {
+            NSFont::systemFontOfSize(12.0)
+        };
+        title.setFont(Some(&font));
         let color = if active {
             NSColor::labelColor()
         } else {
@@ -318,14 +302,6 @@ define_class!(
             self.ivars().delegate.drop_tab_in_bar(self, at)
         }
     }
-
-    impl TabStrip {
-        #[unsafe(method(drawRect:))]
-        fn draw_rect(&self, _dirty: NSRect) {
-            tab_ground().setFill();
-            NSRectFill(self.bounds());
-        }
-    }
 );
 
 impl TabStrip {
@@ -425,7 +401,6 @@ impl TabBar {
             stack
                 .topAnchor()
                 .constraintEqualToAnchor(&strip.topAnchor()),
-            // 탭 아래의 구분선은 보이는 탭이 덮어, 내용과 이어져 보입니다.
             stack
                 .bottomAnchor()
                 .constraintEqualToAnchor(&strip.bottomAnchor()),
@@ -440,7 +415,8 @@ impl TabBar {
         marker.setBoxType(NSBoxType::Custom);
         marker.setBorderWidth(0.0);
         marker.setTitlePosition(NSTitlePosition::NoTitle);
-        marker.setFillColor(&indigo());
+        // 끄는 동안 잠깐 보이는 표시라 쪽빛 대신 먹색을 씁니다.
+        marker.setFillColor(&NSColor::labelColor());
         marker.setHidden(true);
         strip.addSubview(&marker);
         let _ = strip.ivars().stack.set(stack.clone());

@@ -516,11 +516,6 @@ pub(super) fn paper() -> Retained<NSColor> {
     dynamic((0.969, 0.965, 0.949), (0.090, 0.086, 0.082))
 }
 
-/// 탭 막대의 바탕: 종이보다 한 단계 어둡게 해서 보이는 탭이 내용과 이어져 보입니다.
-pub(super) fn tab_ground() -> Retained<NSColor> {
-    dynamic((0.925, 0.920, 0.902), (0.058, 0.055, 0.052))
-}
-
 /// 쪽빛 indigo, used only for the selected view and the status chip.
 /// Indigo deep enough under the segment's white label in both modes (>4.5:1).
 pub(super) fn segment_indigo() -> Retained<NSColor> {

@@ -245,10 +245,9 @@ impl Pane {
         let drop_hint = NSBox::new(mtm);
         drop_hint.setBoxType(NSBoxType::Custom);
         drop_hint.setTitlePosition(NSTitlePosition::NoTitle);
-        drop_hint.setBorderWidth(2.0);
-        drop_hint.setCornerRadius(6.0);
-        drop_hint.setBorderColor(&indigo().colorWithAlphaComponent(0.6));
-        drop_hint.setFillColor(&indigo().colorWithAlphaComponent(0.12));
+        // 테두리 없이 옅은 먹색만 깝니다. 쪽빛과 상자는 크롬에 쓰지 않습니다.
+        drop_hint.setBorderWidth(0.0);
+        drop_hint.setFillColor(&NSColor::labelColor().colorWithAlphaComponent(0.08));
         drop_hint.setHidden(true);
         root.addSubview(&drop_hint);
 
