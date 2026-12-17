@@ -221,10 +221,7 @@ impl Pane {
         modes.setControlSize(NSControlSize::Small);
         modes.setFont(Some(&NSFont::systemFontOfSize(11.0)));
         modes.setEnabled(false);
-        modes.setSegmentCount(3);
-        for (i, title) in [s.mode_preview, s.mode_text, s.mode_hex].iter().enumerate() {
-            modes.setLabel_forSegment(&NSString::from_str(title), i as isize);
-        }
+        set_mode_segments(&modes, true);
         // Delegate implements changeMode: with the single sender argument.
         unsafe {
             modes.setTarget(Some(delegate));
@@ -328,12 +325,22 @@ impl Pane {
     fn sync_modes(&self) {
         let open = self.shown_url.borrow().is_some();
         let (preview, text) = self.can.get();
+        // 빈 창은 세 버튼을 모두 흐리게 두고, 파일을 열면 미리보기가 없는 파일에서 그 버튼을 뺍니다.
+        set_mode_segments(&self.modes, preview || !open);
         self.modes.setEnabled(open);
-        self.modes
-            .setEnabled_forSegment(preview, Mode::Preview as isize);
-        self.modes.setEnabled_forSegment(text, Mode::Text as isize);
-        self.modes
-            .setSelectedSegment(if open { self.mode.get() as isize } else { -1 });
+        for segment in 0..self.modes.segmentCount() {
+            let enabled = match mode_of_segment(&self.modes, segment) {
+                Mode::Preview => preview,
+                Mode::Text => text,
+                Mode::Hex => true,
+            };
+            self.modes.setEnabled_forSegment(enabled, segment);
+        }
+        if open {
+            self.modes.selectSegmentWithTag(self.mode.get() as isize);
+        } else {
+            self.modes.setSelectedSegment(-1);
+        }
     }
 
     fn sync_title(&self) {
@@ -360,9 +367,8 @@ impl Pane {
     /// The view chosen in the footer switch.
     pub fn chosen_mode(&self) -> Mode {
         match self.modes.selectedSegment() {
-            0 => Mode::Preview,
-            1 => Mode::Text,
-            _ => Mode::Hex,
+            -1 => Mode::Hex,
+            segment => mode_of_segment(&self.modes, segment),
         }
     }
 
@@ -694,9 +700,11 @@ impl Pane {
         let decoded = file
             .encoding
             .and_then(|encoding| encoding.decode(&file.page));
-        let can_preview = self.preview.is_some() || file.rendered.is_some();
+        // 텍스트 파일의 Quick Look은 텍스트 보기와 같은 내용이라 미리보기를 내지 않습니다.
+        let can_preview = file.has_preview() && (self.preview.is_some() || file.rendered.is_some());
         let old = self.shown().retain();
         let mode = match requested {
+            Mode::Preview if !can_preview && decoded.is_some() => Mode::Text,
             Mode::Preview if !can_preview => Mode::Hex,
             Mode::Text if decoded.is_none() => Mode::Hex,
             other => other,
@@ -903,5 +911,35 @@ impl Pane {
     pub fn set_page_number(&self, number: u64) {
         self.page_input
             .setStringValue(&NSString::from_str(&number.to_string()));
+    }
+}
+
+/// 보기 버튼을 [미리보기,] 텍스트, 16진수로 맞춥니다. 각 버튼의 태그가 `Mode` 값입니다.
+fn set_mode_segments(modes: &NSSegmentedControl, with_preview: bool) {
+    let s = strings();
+    let all = [
+        (Mode::Preview, s.mode_preview),
+        (Mode::Text, s.mode_text),
+        (Mode::Hex, s.mode_hex),
+    ];
+    let shown: Vec<_> = all
+        .into_iter()
+        .filter(|(mode, _)| with_preview || *mode != Mode::Preview)
+        .collect();
+    if modes.segmentCount() == shown.len() as isize {
+        return;
+    }
+    modes.setSegmentCount(shown.len() as isize);
+    for (segment, (mode, title)) in shown.into_iter().enumerate() {
+        modes.setLabel_forSegment(&NSString::from_str(title), segment as isize);
+        modes.setTag_forSegment(mode as isize, segment as isize);
+    }
+}
+
+fn mode_of_segment(modes: &NSSegmentedControl, segment: isize) -> Mode {
+    match modes.tagForSegment(segment) {
+        0 => Mode::Preview,
+        1 => Mode::Text,
+        _ => Mode::Hex,
     }
 }

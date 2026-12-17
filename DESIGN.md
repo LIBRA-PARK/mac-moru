@@ -166,7 +166,7 @@ Native control shapes only (segmented control, push buttons, text field). The on
 ## Components
 
 ### View Switcher (segmented control)
-- Native small `NSSegmentedControl` (11px label), three segments (Preview, Text, Hex / 미리보기, 텍스트, 16진수), at the trailing end of the footer, after the size. One per pane.
+- Native small `NSSegmentedControl` (11px label), three segments (Preview, Text, Hex / 미리보기, 텍스트, 16진수), at the trailing end of the footer, after the size. One per pane. Preview is left out for plain text files, whose preview would only repeat the text.
 - **Selected:** bezel `indigo-segment`, white label. **Unselected:** native.
 - **Disabled:** the whole control while the window is empty; single segments when the file cannot be shown that way.
 

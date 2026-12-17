@@ -199,13 +199,24 @@ impl OpenFile {
             }
             _ => {}
         }
-        if self.byte_len() > 0 && self.file_type().as_deref().is_some_and(prefers_preview) {
+        if self.quick_look_first() {
             Mode::Preview
         } else if self.encoding.is_some() {
             Mode::Text
         } else {
             Mode::Hex
         }
+    }
+
+    /// 미리보기가 텍스트와 다른 것을 보여 줄 때만 true입니다. 읽어서 바꿔 보여 주는 문서(마크다운,
+    /// 데이터, ZIP, 한글 문서), 텍스트로 읽을 수 없는 파일, 이미지·미디어·RTF처럼 Quick Look이
+    /// 꾸며 보여 주는 파일이 해당합니다. 그 밖의 텍스트 파일은 미리보기 버튼을 내지 않습니다.
+    pub fn has_preview(&self) -> bool {
+        self.rendered.is_some() || self.encoding.is_none() || self.quick_look_first()
+    }
+
+    fn quick_look_first(&self) -> bool {
+        self.byte_len() > 0 && self.file_type().as_deref().is_some_and(prefers_preview)
     }
 
     /// Finder's name for the file's kind, such as "PDF document", in the system language.
@@ -531,6 +542,19 @@ mod tests {
                 .html(false)
                 .contains("inside.txt"));
             assert!(file.initial_mode(false) == Mode::Preview, "{name}");
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+
+    #[test]
+    fn offers_a_preview_only_when_it_differs_from_the_text() {
+        let (plain, plain_path) = open_bytes("notes.toml", b"name = \"moru\"\n");
+        assert!(!plain.has_preview());
+        let (markdown, markdown_path) = open_bytes("notes.md", b"# Title\n");
+        assert!(markdown.has_preview());
+        let (binary, binary_path) = open_bytes("blob.bin", &[0u8, 159, 146, 150, 0, 255]);
+        assert!(binary.has_preview());
+        for path in [plain_path, markdown_path, binary_path] {
             std::fs::remove_file(&path).unwrap();
         }
     }
