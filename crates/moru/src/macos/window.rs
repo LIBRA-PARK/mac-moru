@@ -1,4 +1,3 @@
-use super::file::Mode;
 use super::files_sidebar;
 use super::pane::Pane;
 use super::settings::{self, Settings};
@@ -13,10 +12,10 @@ use objc2_app_kit::{
     NSAccessibility, NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance,
     NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBackingStoreType, NSBox, NSBoxType, NSButton,
     NSClickGestureRecognizer, NSColor, NSFont, NSImage, NSImageSymbolConfiguration, NSImageView,
-    NSLayoutAttribute, NSLayoutGuide, NSLayoutYAxisAnchor, NSSegmentedControl, NSSplitView,
-    NSSplitViewDividerStyle, NSStackView, NSTextField, NSTitlebarAccessoryViewController,
-    NSTitlebarSeparatorStyle, NSUserInterfaceLayoutOrientation, NSView, NSVisualEffectMaterial,
-    NSVisualEffectView, NSWindow, NSWindowStyleMask, NSWorkspace,
+    NSLayoutAttribute, NSLayoutGuide, NSLayoutYAxisAnchor, NSSplitView, NSSplitViewDividerStyle,
+    NSStackView, NSTextField, NSTitlebarAccessoryViewController, NSTitlebarSeparatorStyle,
+    NSUserInterfaceLayoutOrientation, NSView, NSVisualEffectMaterial, NSVisualEffectView, NSWindow,
+    NSWindowStyleMask, NSWindowTabbingMode, NSWorkspace,
 };
 use objc2_foundation::{
     ns_string, MainThreadMarker, NSArray, NSNumber, NSObjectNSKeyValueCoding, NSPoint, NSRect,
@@ -27,7 +26,7 @@ use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
 
-const TOOLBAR_HEIGHT: f64 = 40.0;
+const OPEN_WIDTH: f64 = 44.0;
 pub(super) const FOOTER_HEIGHT: f64 = 32.0;
 const STATUS_HEIGHT: f64 = 24.0;
 
@@ -39,7 +38,6 @@ pub(super) struct ReaderWindow {
     pub status_bar: Retained<NSView>,
     /// 내장 터미널이 들어갈 칸. 파일 보기 위에 놓이며 접속하기 전에는 숨깁니다.
     terminal_slot: Retained<NSView>,
-    modes: Retained<NSSegmentedControl>,
     /// Below the title bar; Quick Look and web views, which cannot inset content, start here.
     top: Retained<NSLayoutYAxisAnchor>,
     /// Holds one pane, or two side by side.
@@ -80,51 +78,28 @@ impl ReaderWindow {
         window.setDelegate(Some(ProtocolObject::from_ref(delegate)));
         window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::Line);
         window.setContentMinSize(NSSize::new(660.0, 320.0));
-        window.setTabbingIdentifier(ns_string!("moru"));
+        // 탭은 칸마다 Moru가 직접 그리므로 macOS 창 탭은 쓰지 않습니다.
+        window.setTabbingMode(NSWindowTabbingMode::Disallowed);
         window.center();
 
         let (sidebar, root, status_bar) = split(delegate, &window);
 
         let open = icon_button(delegate, "folder", strings().open_file, sel!(openDocument:));
-        let modes = NSSegmentedControl::new(mtm);
-        modes.setSelectedSegmentBezelColor(Some(&segment_indigo()));
-        modes.setEnabled(false);
-        modes.setSegmentCount(3);
-        let s = strings();
-        for (i, title) in [s.mode_preview, s.mode_text, s.mode_hex].iter().enumerate() {
-            modes.setLabel_forSegment(&NSString::from_str(title), i as isize);
-        }
-        // Delegate implements changeMode: with the single sender argument.
-        unsafe {
-            modes.setTarget(Some(delegate));
-            modes.setAction(Some(sel!(changeMode:)));
-        }
-        // The view row lives in the title bar's own translucent material, under the title.
+        // 열기 버튼은 제목 막대 오른쪽 끝에 둡니다. 그 아래 줄은 칸마다 있는 탭 막대가 씁니다.
         let toolbar = NSView::initWithFrame(
             NSView::alloc(mtm),
-            NSRect::new(NSPoint::ZERO, NSSize::new(860.0, TOOLBAR_HEIGHT)),
+            NSRect::new(NSPoint::ZERO, NSSize::new(OPEN_WIDTH, 28.0)),
         );
-        for view in [&**modes as &NSView, &**open] {
-            attach(&toolbar, view);
-            view.centerYAnchor()
-                .constraintEqualToAnchor(&toolbar.centerYAnchor())
-                .setActive(true);
-        }
-        modes
-            .centerXAnchor()
-            .constraintEqualToAnchor(&toolbar.centerXAnchor())
+        attach(&toolbar, &open);
+        open.centerYAnchor()
+            .constraintEqualToAnchor(&toolbar.centerYAnchor())
             .setActive(true);
         open.trailingAnchor()
-            .constraintEqualToAnchor_constant(&toolbar.trailingAnchor(), -14.0)
-            .setActive(true);
-        // Drawn here because the system title bar separator does not show over the accessory.
-        hairline(mtm, &toolbar)
-            .bottomAnchor()
-            .constraintEqualToAnchor(&toolbar.bottomAnchor())
+            .constraintEqualToAnchor_constant(&toolbar.trailingAnchor(), -12.0)
             .setActive(true);
         let accessory = NSTitlebarAccessoryViewController::new(mtm);
         accessory.setView(&toolbar);
-        accessory.setLayoutAttribute(NSLayoutAttribute::Bottom);
+        accessory.setLayoutAttribute(NSLayoutAttribute::Trailing);
         window.addTitlebarAccessoryViewController(&accessory);
         let top = window
             .contentLayoutGuide()
@@ -146,7 +121,6 @@ impl ReaderWindow {
             sidebar,
             status_bar,
             terminal_slot,
-            modes,
             top,
             panes_view,
             panes: RefCell::default(),
@@ -163,7 +137,6 @@ impl ReaderWindow {
             delegate,
             &self.window,
             &self.top,
-            &self.modes,
             &self.panes_view,
             self.settings.clone(),
             self.line_numbers.clone(),
@@ -242,15 +215,6 @@ impl ReaderWindow {
     pub fn terminal_parts(&self) -> (Retained<NSView>, [Retained<NSView>; 1]) {
         let panes: &NSView = &self.panes_view;
         (self.terminal_slot.clone(), [panes.retain()])
-    }
-
-    /// The view chosen in the title bar switch.
-    pub fn chosen_mode(&self) -> Mode {
-        match self.modes.selectedSegment() {
-            0 => Mode::Preview,
-            1 => Mode::Text,
-            _ => Mode::Hex,
-        }
     }
 
     pub fn set_line_numbers(&self, on: bool) {
@@ -452,7 +416,7 @@ pub(super) fn fill(parent: &NSView, child: &NSView, top: f64, bottom: f64) {
 }
 
 /// A full-width separator line inside `row`; the caller pins its top or bottom.
-fn hairline(mtm: MainThreadMarker, row: &NSView) -> Retained<NSBox> {
+pub(super) fn hairline(mtm: MainThreadMarker, row: &NSView) -> Retained<NSBox> {
     let rail = NSBox::new(mtm);
     rail.setBoxType(NSBoxType::Separator);
     attach(row, &rail);
@@ -552,9 +516,14 @@ pub(super) fn paper() -> Retained<NSColor> {
     dynamic((0.969, 0.965, 0.949), (0.090, 0.086, 0.082))
 }
 
+/// 탭 막대의 바탕: 종이보다 한 단계 어둡게 해서 보이는 탭이 내용과 이어져 보입니다.
+pub(super) fn tab_ground() -> Retained<NSColor> {
+    dynamic((0.925, 0.920, 0.902), (0.058, 0.055, 0.052))
+}
+
 /// 쪽빛 indigo, used only for the selected view and the status chip.
 /// Indigo deep enough under the segment's white label in both modes (>4.5:1).
-fn segment_indigo() -> Retained<NSColor> {
+pub(super) fn segment_indigo() -> Retained<NSColor> {
     dynamic((0.184, 0.294, 0.486), (0.290, 0.408, 0.651))
 }
 

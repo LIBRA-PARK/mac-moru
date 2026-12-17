@@ -22,6 +22,8 @@ mod ssh_store;
 mod ssh_window;
 mod strings;
 mod structured;
+mod tab_bar;
+mod tabs;
 mod terminal;
 mod terminal_pane;
 mod window;
@@ -44,7 +46,7 @@ use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSApplication,
     NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply,
     NSControlTextEditingDelegate, NSGestureRecognizer, NSModalResponseOK, NSOpenPanel, NSSplitView,
-    NSSplitViewDelegate, NSTextFieldDelegate, NSView, NSWindow, NSWindowOrderingMode,
+    NSSplitViewDelegate, NSTextFieldDelegate, NSView, NSWindow,
 };
 use objc2_app_kit::{
     NSBeep, NSControlStateValueOff, NSControlStateValueOn, NSDocumentController, NSDraggingInfo,
@@ -121,6 +123,9 @@ define_class!(
             }
             if action == Some(sel!(closePane:)) {
                 return Bool::new(self.ui().is_split());
+            }
+            if action == Some(sel!(nextTab:)) || action == Some(sel!(previousTab:)) {
+                return Bool::new(self.pane().tab_count() > 1);
             }
             if action != Some(sel!(chooseEncoding:)) {
                 return Bool::YES;
@@ -225,7 +230,7 @@ define_class!(
     }
 
     unsafe impl NSWindowDelegate for Delegate {
-        // Forgets a closed tab; closing its panes first stops any playing media.
+        // Forgets a closed window; closing its panes first stops any playing media.
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, notification: &NSNotification) {
             let Some(closing) = notification.object().and_then(|o| o.downcast::<NSWindow>().ok())
@@ -407,15 +412,10 @@ define_class!(
 
         #[unsafe(method(changeMode:))]
         fn change_mode(&self, sender: Option<&AnyObject>) {
-            let ui = sender
-                .and_then(|s| s.downcast_ref::<NSView>())
-                .and_then(|view| view.window())
-                .and_then(|window| self.window_for(&window))
-                .unwrap_or_else(|| self.ui());
-            let pane = ui.focused();
+            let pane = self.pane_for(sender);
             let current = pane.file.borrow();
             if let Some(file) = current.as_ref() {
-                pane.display(file, ui.chosen_mode());
+                pane.display(file, pane.chosen_mode());
             }
         }
 
@@ -613,10 +613,16 @@ define_class!(
             self.show_shortcuts();
         }
 
-        #[unsafe(method(newTab:))]
-        fn new_tab(&self, _: Option<&AnyObject>) {
-            let tab = self.tab_beside(&self.ui());
-            tab.window.makeKeyAndOrderFront(None);
+        #[unsafe(method(nextTab:))]
+        fn next_tab(&self, _: Option<&AnyObject>) {
+            self.hide_terminal();
+            self.pane().step_tab(true);
+        }
+
+        #[unsafe(method(previousTab:))]
+        fn previous_tab(&self, _: Option<&AnyObject>) {
+            self.hide_terminal();
+            self.pane().step_tab(false);
         }
 
         #[unsafe(method(splitPane:))]
@@ -731,23 +737,37 @@ impl Delegate {
             .window()
             .and_then(|window| self.window_for(&window))
             .unwrap_or_else(|| self.ui());
-        // An empty pane takes the file; one already showing a document keeps it, and the
-        // file opens in a new tab beside it.
+        // The file opens as a new tab in the pane it was dropped on.
         let pane = ui.pane_holding(target).unwrap_or_else(|| ui.focused());
-        let pane = if pane.file.borrow().is_some() {
-            self.tab_beside(&ui).focused()
-        } else {
-            ui.focus(&pane);
-            pane
-        };
+        ui.focus(&pane);
         self.open_in(&pane, url)
+    }
+
+    /// 탭 막대에서 누른 탭을 보입니다.
+    pub(super) fn select_tab(&self, item: &NSView, index: usize) {
+        let pane = self.pane_for(Some(item));
+        self.hide_terminal();
+        pane.activate(index);
+    }
+
+    /// 탭 막대에서 닫기를 누른 탭을 닫습니다.
+    pub(super) fn close_tab(&self, item: &NSView, index: usize) {
+        let pane = self.pane_for(Some(item));
+        pane.close_tab(index);
     }
 
     fn open(&self, url: Retained<NSURL>) -> bool {
         self.open_in(&self.pane(), url)
     }
 
+    /// 파일을 `pane`의 새 탭으로 엽니다. 이미 연 파일이면 그 탭으로 갑니다.
     fn open_in(&self, pane: &Pane, url: Retained<NSURL>) -> bool {
+        if let Some(index) = pane.tab_for(&url) {
+            self.hide_terminal();
+            pane.activate(index);
+            pane.window().makeKeyAndOrderFront(None);
+            return true;
+        }
         let name = url.lastPathComponent().unwrap_or_default();
         match OpenFile::open(url) {
             Ok(file) => {
@@ -755,7 +775,6 @@ impl Delegate {
                 if let Some(terminal) = self.ivars().terminal.get() {
                     terminal.hide();
                 }
-                pane.opened(&file);
                 if file
                     .url
                     .to_file_path()
@@ -764,7 +783,7 @@ impl Delegate {
                     NSDocumentController::sharedDocumentController(self.mtm())
                         .noteNewRecentDocumentURL(&file.url);
                 }
-                *pane.file.borrow_mut() = Some(file);
+                pane.add_tab(file);
                 pane.window().makeKeyAndOrderFront(None);
                 true
             }
@@ -778,30 +797,14 @@ impl Delegate {
         }
     }
 
-    /// Closes the open file and shows the empty window; with nothing open, closes the window.
-    /// Closes the focused pane's file; an empty pane closes, and then the window (tab).
-    /// A new empty window joined to `current` as the next tab.
-    fn tab_beside(&self, current: &ReaderWindow) -> Rc<ReaderWindow> {
-        let tab = self.new_window();
-        current
-            .window
-            .addTabbedWindow_ordered(&tab.window, NSWindowOrderingMode::Above);
-        tab
-    }
-
-    /// ⌘W: with several tabs it closes this tab; in the only tab it closes the document,
-    /// then an empty split pane, then the window.
+    /// ⌘W: closes the focused pane's current tab; an empty split pane closes next, and then
+    /// the window.
     fn close_document(&self) {
         let ui = self.ui();
-        let tabs = ui.window.tabbedWindows().map_or(1, |tabs| tabs.count());
-        if tabs > 1 {
-            ui.window.performClose(None);
-            return;
-        }
         let pane = ui.focused();
-        if pane.file.borrow_mut().take().is_some() {
+        if let Some(index) = pane.active_tab() {
             self.hide_terminal();
-            pane.closed();
+            pane.close_tab(index);
         } else if ui.is_split() {
             ui.remove_pane(&pane);
         } else {
