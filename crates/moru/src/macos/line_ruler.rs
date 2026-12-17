@@ -1,12 +1,14 @@
 //! Line numbers beside the text view, counted from the start of the file across pages.
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
+use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{
     NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSRectFill, NSResponder,
     NSRulerOrientation, NSRulerView, NSScrollView, NSStringDrawing, NSTextView, NSView,
 };
-use objc2_foundation::{NSDictionary, NSObject, NSPoint, NSRange, NSRect, NSString};
+use objc2_foundation::{
+    NSDictionary, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSString,
+};
 use std::cell::Cell;
 
 const FONT_SIZE: f64 = 11.0;
@@ -40,6 +42,11 @@ impl LineRuler {
         this.setClientView(Some(text));
         // No markers are placed, so give their space to the numbers.
         this.setReservedThicknessForMarkers(0.0);
+        // macOS 14부터 뷰가 자기 영역 밖에도 그리므로, 반만 보이는 줄 번호가 아래 상태바에 겹칩니다.
+        // 그 이전 macOS는 원래 잘라 그리며 이 메서드가 없습니다.
+        if this.respondsToSelector(sel!(setClipsToBounds:)) {
+            this.setClipsToBounds(true);
+        }
         this
     }
 
